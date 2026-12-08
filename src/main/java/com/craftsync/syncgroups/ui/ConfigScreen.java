@@ -70,6 +70,15 @@ public class ConfigScreen extends Screen {
         }).tooltip(tip("syncgroups.config.push.tip")).bounds(cx, y, w, h).build());
         y += gap + 8;
 
+        addRenderableWidget(Button.builder(aliasLabel(cfg), b -> {
+            cfg.aliasRedirect = !cfg.aliasRedirect;
+            b.setMessage(aliasLabel(cfg));
+            if (!SyncGroupsMod.saveConfig()) {
+                status = Component.translatable("syncgroups.config.saveFailed");
+            }
+        }).tooltip(tip("syncgroups.config.alias.tip")).bounds(cx, y, w, h).build());
+        y += gap;
+
         addRenderableWidget(Button.builder(ipLabel(cfg), b -> {
             cfg.hideServerAddresses = !cfg.hideServerAddresses;
             b.setMessage(ipLabel(cfg));
@@ -125,6 +134,12 @@ public class ConfigScreen extends Screen {
         return Component.translatable("syncgroups.config.mode",
                 Component.translatable(cfg.symlinkMode()
                         ? "syncgroups.config.mode.symlink" : "syncgroups.config.mode.copy"));
+    }
+
+    private static Component aliasLabel(PathsConfig cfg) {
+        return Component.translatable("syncgroups.config.alias",
+                Component.translatable(cfg.aliasRedirect
+                        ? "syncgroups.config.alias.on" : "syncgroups.config.alias.off"));
     }
 
     private static Component ipLabel(PathsConfig cfg) {

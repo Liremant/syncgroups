@@ -58,6 +58,13 @@ public final class PathsConfig {
     /** Mask server addresses in the mod's own screens (privacy on stream/screenshots). */
     public boolean hideServerAddresses = false;
     /**
+     * Redirect an aliased address's local folders to the canonical server's ones
+     * (symlinks), so a mod that only knows the alias address reads and writes the
+     * canonical data. Independent of syncMode; needs symlink support (Windows:
+     * Developer Mode). Off = aliases only pick the group, paths stay separate.
+     */
+    public boolean aliasRedirect = true;
+    /**
      * "copy" — the group folder holds copies that are pulled on join and pushed
      * on leave; local data stays real and self-contained.
      * "symlink" — the local per-server folder becomes a link into the group

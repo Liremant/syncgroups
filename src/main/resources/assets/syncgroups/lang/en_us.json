@@ -68,5 +68,9 @@
   "syncgroups.manage.mods": "Mods",
   "syncgroups.mods.title": "Mods in this group",
   "syncgroups.mods.hint": "Unticked mods stop syncing for this group — their data is left untouched",
-  "syncgroups.toast.mods": "'%s': %d mod(s) enabled"
+  "syncgroups.toast.mods": "'%s': %d mod(s) enabled",
+  "syncgroups.config.alias": "Alt addresses: %s",
+  "syncgroups.config.alias.on": "redirected",
+  "syncgroups.config.alias.off": "separate",
+  "syncgroups.config.alias.tip": "When you join an address listed as an alias of another server (aliases in groups.json), link its folders to the main server's ones so the mod reads and writes the same data. Needs symlink support (Windows: Developer Mode). Off: the alias only joins the group, its folders stay separate."
 }

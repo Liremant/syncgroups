@@ -243,6 +243,18 @@ public final class SyncEngine {
         if (aliasKey.equals(canonicalKey)) {
             return;
         }
+        if (!config.aliasRedirect) {
+            Diag.info("ALIAS: redirect disabled in paths.json (aliasRedirect=false) — paths stay separate");
+            return;
+        }
+        // Redirecting needs symlinks whatever the sync mode is; without support the
+        // alias still joins the group, it just keeps its own folder.
+        String noLinks = DirOps.probeSymlinkSupport(rootDir.resolve(".probe"));
+        if (noLinks != null) {
+            Diag.warn("ALIAS: this system cannot create symlinks (%s) — alias paths stay separate. "
+                    + "On Windows enable Developer Mode, or set aliasRedirect=false to silence this.", noLinks);
+            return;
+        }
         String canonicalName = group.nameOf(canonicalKey);
         synchronized (fsLock) {
             for (ModSyncSpec spec : activeSpecs(group)) {
