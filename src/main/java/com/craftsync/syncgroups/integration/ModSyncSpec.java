@@ -56,6 +56,16 @@ public class ModSyncSpec {
             this.pattern = pattern;
         }
 
+        /**
+         * Filesystem-safe per-server name this root resolves to for the given vars
+         * (the folder name in dir mode, the file prefix in prefix mode). Null when a
+         * placeholder has no value — same contract as {@link #resolvePrimary}.
+         */
+        public String resolveName(java.util.Map<String, String> vars) {
+            String name = substitute(pattern, vars);
+            return name == null || name.isBlank() ? null : safe(name);
+        }
+
         /** Stable folder name for this root inside the group's sync dir. */
         public String syncName() {
             return path.replaceAll("[^a-zA-Z0-9]", "_");

@@ -84,6 +84,14 @@ public final class SessionManager {
         String effectiveKey = aliasGroup != null ? aliasGroup.canonicalOf(key) : null;
         if (effectiveKey != null) {
             Diag.info("JOIN: '%s' is an alias of '%s' — syncing against the canonical storage", key, effectiveKey);
+            // Point the alias address's own folders at the canonical ones first: the mod
+            // only knows the address it was given, so without this it would keep using an
+            // empty folder while we synced the canonical one.
+            try {
+                engine.linkAliasPaths(aliasGroup, key, effectiveKey, serverName);
+            } catch (RuntimeException e) {
+                Diag.error("JOIN: could not link alias paths for key=" + key, e);
+            }
             key = effectiveKey;
         }
         Group group;

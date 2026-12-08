@@ -133,6 +133,16 @@ JAVA_HOME=/usr/lib/jvm/java-25-temurin ./gradlew build
 The jar lands in `build/libs/`. There is no Yarn mapping for 26.x, so the code
 uses Mojang's official names directly and Loom runs without remapping.
 
+## Credits
+
+- **Address redirection for aliased servers** — the idea of making a server
+  address resolve to another one's storage comes from
+  [ImGRUI/alt-sync](https://github.com/ImGRUI/alt-sync), which does it by
+  mixin-ing into each supported mod. This mod implements the same idea on its own
+  folder layer (relative symlinks between the alias and canonical paths), so it
+  needs no per-mod mixins and works for every supported mod at once. No code was
+  copied — the implementation here is original.
+
 ## License
 
 GNU General Public License, version 3 or later. See [LICENSE](LICENSE).

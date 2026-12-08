@@ -224,6 +224,85 @@ public final class SyncEngine {
         }
     }
 
+    // ------------------------------------------------------------------ aliases
+
+    /**
+     * Makes an alias address's local data paths point at the canonical server's
+     * paths, so the mod — which only knows the address it was given — reads and
+     * writes the same data the group syncs. Without this an aliased join would
+     * sync the canonical folder while the mod kept using its own empty one.
+     *
+     * Dir roots become a relative symlink (alias path -> canonical path); prefix
+     * roots get one link per existing canonical file under the alias's name.
+     * Nothing is deleted: a differing alias folder is moved to _backups first.
+     *
+     * Idea from ImGRUI's alt-sync (address redirection); implemented here on our
+     * own folder layer instead of per-mod mixins.
+     */
+    public void linkAliasPaths(Group group, String aliasKey, String canonicalKey, String aliasServerName) {
+        if (aliasKey.equals(canonicalKey)) {
+            return;
+        }
+        String canonicalName = group.nameOf(canonicalKey);
+        synchronized (fsLock) {
+            for (ModSyncSpec spec : activeSpecs(group)) {
+                for (ModSyncSpec.Root root : spec.roots) {
+                    String tag = spec.modId + "/" + root.syncName();
+                    Map<String, String> aliasVars = vars(aliasKey, aliasServerName);
+                    Map<String, String> canonicalVars = vars(canonicalKey, canonicalName);
+                    String aliasName = root.resolveName(aliasVars);
+                    String canonicalName2 = root.resolveName(canonicalVars);
+                    if (aliasName == null || canonicalName2 == null || aliasName.equals(canonicalName2)) {
+                        continue;
+                    }
+                    Path rootDir = gameDir.resolve(root.path);
+                    try {
+                        if ("dir".equals(root.mode)) {
+                            Path aliasPath = rootDir.resolve(aliasName);
+                            Path canonicalPath = rootDir.resolve(canonicalName2);
+                            if (DirOps.linksTo(aliasPath, canonicalPath)) {
+                                continue;
+                            }
+                            Files.createDirectories(canonicalPath);
+                            if (DirOps.existsAndNonEmpty(aliasPath) && !DirOps.isSymlink(aliasPath)
+                                    && !DirOps.sameContent(aliasPath, canonicalPath)) {
+                                // The alias address has its own data: keep it, never discard.
+                                Path backup = backupDir(group.id, aliasKey, spec.modId, root);
+                                Diag.warn("ALIAS %s: %s has its own data — moved to %s", tag, aliasPath, backup);
+                                DirOps.moveTree(aliasPath, backup);
+                            } else if (Files.exists(aliasPath, LinkOption.NOFOLLOW_LINKS)) {
+                                DirOps.deleteTree(aliasPath);
+                            }
+                            Files.createDirectories(aliasPath.getParent());
+                            DirOps.replaceWithRelativeSymlink(aliasPath, canonicalPath);
+                            Diag.info("ALIAS %s: linked %s -> %s", tag, aliasPath, canonicalPath);
+                        } else {
+                            // prefix mode (Litematica): one link per canonical file, under
+                            // the alias's name. New files the mod writes under the alias
+                            // name are picked up by the normal pull/push on that key.
+                            for (Path canonicalEntry : root.resolveExisting(gameDir, canonicalVars)) {
+                                String fileName = canonicalEntry.getFileName().toString();
+                                if (!fileName.startsWith(canonicalName2)) {
+                                    continue;
+                                }
+                                Path aliasEntry = rootDir.resolve(aliasName + fileName.substring(canonicalName2.length()));
+                                if (Files.exists(aliasEntry, LinkOption.NOFOLLOW_LINKS)
+                                        && !DirOps.isSymlink(aliasEntry)) {
+                                    continue; // never clobber real data
+                                }
+                                DirOps.deleteTree(aliasEntry);
+                                DirOps.replaceWithRelativeSymlink(aliasEntry, canonicalEntry);
+                                Diag.info("ALIAS %s: linked %s -> %s", tag, aliasEntry, canonicalEntry);
+                            }
+                        }
+                    } catch (IOException e) {
+                        Diag.error("ALIAS " + tag + ": could not link the alias path", e);
+                    }
+                }
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ join
 
     /** Spec §4.3 + §7 recovery-before-pull. Serialised with the mode conversion. */
