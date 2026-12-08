@@ -64,5 +64,9 @@
   "syncgroups.config.hideips": "Server addresses: %s",
   "syncgroups.config.hideips.tip": "Mask server addresses in the mod's screens (privacy on stream or screenshots). Groups keep working — only the display changes.",
   "syncgroups.config.hideips.shown": "visible",
-  "syncgroups.config.hideips.hidden": "masked"
+  "syncgroups.config.hideips.hidden": "masked",
+  "syncgroups.manage.mods": "Mods",
+  "syncgroups.mods.title": "Mods in this group",
+  "syncgroups.mods.hint": "Unticked mods stop syncing for this group — their data is left untouched",
+  "syncgroups.toast.mods": "'%s': %d mod(s) enabled"
 }

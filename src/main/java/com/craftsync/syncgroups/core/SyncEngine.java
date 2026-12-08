@@ -107,7 +107,7 @@ public final class SyncEngine {
         }
         store.add(g); // throws if a server is already grouped
         try {
-            for (ModSyncSpec spec : activeSpecs()) {
+            for (ModSyncSpec spec : activeSpecs(g)) {
                 for (ModSyncSpec.Root root : spec.roots) {
                     Files.createDirectories(syncDir(g.id, spec.modId, root));
                 }
@@ -165,7 +165,7 @@ public final class SyncEngine {
     public void addServerToGroup(Group group, String serverKey, String serverName) throws IOException {
         group.rememberName(serverKey, serverName);
         Map<String, String> v = vars(serverKey, serverName);
-        for (ModSyncSpec spec : activeSpecs()) {
+        for (ModSyncSpec spec : activeSpecs(group)) {
             for (ModSyncSpec.Root root : spec.roots) {
                 String tag = spec.modId + "/" + root.syncName();
                 Path sync = syncDir(group.id, spec.modId, root);
@@ -243,7 +243,7 @@ public final class SyncEngine {
     private void pullForJoinLocked(Group group, String serverKey, String serverName) throws IOException {
         Diag.info("PULL: group='%s' key='%s' name='%s' mode=%s",
                 group.tag, serverKey, serverName, config.symlinkMode() ? "symlink" : "copy");
-        List<ModSyncSpec> specs = activeSpecs();
+        List<ModSyncSpec> specs = activeSpecs(group);
         if (specs.isEmpty()) {
             Diag.warn("PULL: no supported mods detected as installed — nothing to sync. "
                     + "Check that the mod ids in paths.json match the installed jars.");
@@ -400,7 +400,7 @@ public final class SyncEngine {
                 group.tag, serverKey, serverName, removeMarker,
                 config.symlinkMode() ? "symlink" : "copy");
         boolean allOk = true;
-        List<ModSyncSpec> specs = activeSpecs();
+        List<ModSyncSpec> specs = activeSpecs(group);
         if (specs.isEmpty()) {
             Diag.warn("PUSH: no supported mods detected as installed — nothing to push.");
         }
@@ -644,7 +644,7 @@ public final class SyncEngine {
         int skipped = 0;
         Diag.info("MODE: converting group '%s' (%s) to %s", group.tag, group.id,
                 toSymlink ? "symlink" : "copy");
-        for (ModSyncSpec spec : activeSpecs()) {
+        for (ModSyncSpec spec : activeSpecs(group)) {
             // The marker protects every dir root of this (mod, server): it can go only
             // when all of them are converted. Deleting it after the first root would
             // make a later root file the crashed session's newest data into _backups
@@ -888,7 +888,7 @@ public final class SyncEngine {
      */
     private void materializeLinks(Group group, List<String> keep) {
         for (String serverKey : keep) {
-            for (ModSyncSpec spec : activeSpecs()) {
+            for (ModSyncSpec spec : activeSpecs(group)) {
                 for (ModSyncSpec.Root root : spec.roots) {
                     if (!"dir".equals(root.mode)) {
                         continue;
@@ -992,9 +992,18 @@ public final class SyncEngine {
     }
 
     public List<ModSyncSpec> activeSpecs() {
+        return activeSpecs(null);
+    }
+
+    /**
+     * Mods to sync for this group: installed, with roots, and not disabled on the
+     * group. A null group means "every installed mod" (startup diagnostics).
+     */
+    public List<ModSyncSpec> activeSpecs(Group group) {
         List<ModSyncSpec> out = new ArrayList<>();
         for (ModSyncSpec spec : config.mods.values()) {
-            if (modInstalled.test(spec.modId) && !spec.roots.isEmpty()) {
+            if (modInstalled.test(spec.modId) && !spec.roots.isEmpty()
+                    && (group == null || group.syncsMod(spec.modId))) {
                 out.add(spec);
             }
         }

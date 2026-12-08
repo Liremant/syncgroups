@@ -40,6 +40,7 @@ public class SyncGroupsScreen extends Screen {
     private Button recolor;
     private Button remove;
     private Button dissolve;
+    private Button mods;
     private String selectedGroupId;
     /** Server key picked by a single click; null when the whole group (or nothing) is selected. */
     private String selectedServerKey;
@@ -152,13 +153,16 @@ public class SyncGroupsScreen extends Screen {
             ax = Math.max(8, width / 2 - 156);
         }
         rename = Button.builder(Component.translatable("syncgroups.manage.rename"), b -> askRename())
-                .bounds(ax, height - 76, 100, 20)
+                .bounds(ax, height - 76, 74, 20)
                 .build();
         recolor = Button.builder(Component.translatable("syncgroups.manage.recolor"), b -> askRecolor())
-                .bounds(ax + 104, height - 76, 100, 20)
+                .bounds(ax + 78, height - 76, 74, 20)
+                .build();
+        mods = Button.builder(Component.translatable("syncgroups.manage.mods"), b -> askMods())
+                .bounds(ax + 156, height - 76, 74, 20)
                 .build();
         remove = Button.builder(Component.translatable("syncgroups.manage.remove"), b -> askRemove())
-                .bounds(ax + 208, height - 76, 100, 20)
+                .bounds(ax + 234, height - 76, 74, 20)
                 .build();
         // Whole-group dissolve gets its own clearly-labelled button: the destructive
         // "remove every server and copy everything out" action must not share a slot
@@ -169,6 +173,7 @@ public class SyncGroupsScreen extends Screen {
         addRenderableWidget(dissolve);
         addRenderableWidget(rename);
         addRenderableWidget(recolor);
+        addRenderableWidget(mods);
         addRenderableWidget(remove);
         updateActionButtons();
         // "Done" is the screen's primary exit — keep it at the very bottom, the
@@ -192,7 +197,7 @@ public class SyncGroupsScreen extends Screen {
     /** Keeps the footer actions honest with the selection and the dissolve worker. */
     private void updateActionButtons() {
         // Called from init() mid-build and from row selection; buttons may not exist yet.
-        if (rename == null || recolor == null || remove == null || dissolve == null) {
+        if (rename == null || recolor == null || remove == null || dissolve == null || mods == null) {
             return;
         }
         boolean hasServer = selection == Selection.SERVER && selectedServerRow() != null;
@@ -201,6 +206,7 @@ public class SyncGroupsScreen extends Screen {
         rename.active = hasGroup && !busy;      // group-level: renames the tag
         recolor.active = hasGroup && !busy;     // group-level: recolors the tag
         remove.active = hasServer && !busy;     // server-level: removes this server
+        mods.active = hasGroup && !busy;        // group-level: which mods this group syncs
         dissolve.active = hasGroup && !busy;    // group-level: dissolves everything
     }
 
@@ -281,6 +287,15 @@ public class SyncGroupsScreen extends Screen {
         }, Component.translatable("syncgroups.manage.confirm.title"),
                 Component.translatable("syncgroups.manage.confirm.dissolve.message",
                         row.group().tag)));
+    }
+
+    /** Which supported mods this group syncs (toggling needs no group recreation). */
+    private void askMods() {
+        Row row = selection == Selection.GROUP ? selectedRow() : selectedServerRow();
+        if (row == null || busy) {
+            return;
+        }
+        minecraft.setScreenAndShow(new ModSelectScreen(this, row.group()));
     }
 
     private void askRename() {

@@ -31,10 +31,20 @@ public class Group {
      * adding anything. Additive field: older groups.json loads with an empty map.
      */
     public Map<String, String> aliases = new LinkedHashMap<>();
+    /**
+     * Mods this group syncs. Empty = every installed supported mod (the historical
+     * behaviour), so older groups.json files need no migration. Hand-editable.
+     */
+    public List<String> mods = new ArrayList<>();
     public long createdAt;
 
     public boolean contains(String serverKey) {
         return servers.contains(serverKey);
+    }
+
+    /** True when this group syncs the given mod (empty list = all). */
+    public boolean syncsMod(String modId) {
+        return mods == null || mods.isEmpty() || mods.contains(modId);
     }
 
     /** The canonical server key this alias resolves to, or null when not an alias. */
@@ -79,6 +89,7 @@ public class Group {
         c.servers = new ArrayList<>(servers);
         c.names = new LinkedHashMap<>(names);
         c.aliases = new LinkedHashMap<>(aliases);
+        c.mods = new ArrayList<>(mods);
         c.createdAt = createdAt;
         return c;
     }

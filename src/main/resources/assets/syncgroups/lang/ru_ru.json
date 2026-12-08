@@ -64,5 +64,9 @@
   "syncgroups.config.hideips": "Адреса серверов: %s",
   "syncgroups.config.hideips.tip": "Скрывать адреса серверов в экранах мода (приватность на стриме или скриншотах). Группы работают как обычно — меняется только отображение.",
   "syncgroups.config.hideips.shown": "видны",
-  "syncgroups.config.hideips.hidden": "скрыты"
+  "syncgroups.config.hideips.hidden": "скрыты",
+  "syncgroups.manage.mods": "Моды",
+  "syncgroups.mods.title": "Моды в этой группе",
+  "syncgroups.mods.hint": "Снятые моды перестают синкаться в этой группе — их данные не трогаются",
+  "syncgroups.toast.mods": "«%s»: включено модов — %d"
 }

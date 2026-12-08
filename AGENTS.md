@@ -68,6 +68,11 @@ caches) is shared across the group as if it were one server (full spec: the
   Distant Horizons) and by crash recovery for servers that are not the current
   session; a name-keyed root with no remembered name is skipped with a warning
   instead of guessing a path.
+- `Group.mods` (groups.json, hand-editable) is the per-group mod allowlist: empty
+  means "every installed supported mod" (the historical behaviour, so old files
+  need no migration). `SyncEngine.activeSpecs(group)` filters pull/push/convert/
+  dissolve by it; toggling a mod off only stops syncing it for that group and
+  leaves its data alone. The manage screen's "Моды" button edits it.
 - `Group.aliases` (groups.json, hand-editable) maps alias addresses (normalized)
   to a canonical server key of the same group: joining an aliased address syncs
   against the canonical server's storage, so pack makers can pre-wire alt IPs.

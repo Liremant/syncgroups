@@ -55,6 +55,9 @@ public final class GroupsStore {
                 if (g.aliases == null) {
                     g.aliases = new java.util.LinkedHashMap<>();
                 }
+                if (g.mods == null) {
+                    g.mods = new ArrayList<>();
+                }
                 if (g.color == null || !g.color.matches("#[0-9a-fA-F]{6}")) {
                     g.color = "#55FFAA";
                 }
