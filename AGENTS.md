@@ -81,11 +81,15 @@ caches) is shared across the group as if it were one server (full spec: the
   canonical key.
   Resolving the key alone is not enough: a mod only knows the address it was
   given, so `SyncEngine.linkAliasPaths` points the alias address's own folders at
-  the canonical ones (dir roots: a relative symlink; prefix roots: one link per
-  existing canonical file under the alias name). A differing alias folder is
-  moved to `_backups/`, never deleted. The idea of redirecting an address to
-  another server's storage comes from ImGRUI/alt-sync (which mixins each mod);
-  this is an independent implementation on our folder layer, no code copied.
+  the synced data. Where it points depends on the mode — that is the whole
+  contract: **symlink mode links the alias straight to the group folder** (same
+  as every other synced address; no flag applies), **copy mode links it to the
+  canonical server's local folder** unless `aliasRedirect=false` asks for
+  separate folders per address. Prefix roots (Litematica) get one link per
+  existing canonical file under the alias name. A differing alias folder is moved
+  to `_backups/`, never deleted. The idea of redirecting an address to another
+  server's storage comes from ImGRUI/alt-sync (which mixins each mod); this is an
+  independent implementation on our folder layer, no code copied.
 - `DirOps` is symlink-aware and this matters: `deleteTree` must never follow a
   link into its target, `replaceWithRelativeSymlink` stashes the existing folder
   and restores it when link creation fails (Windows needs Developer Mode or admin

@@ -68,9 +68,5 @@
   "syncgroups.manage.mods": "Моды",
   "syncgroups.mods.title": "Моды в этой группе",
   "syncgroups.mods.hint": "Снятые моды перестают синкаться в этой группе — их данные не трогаются",
-  "syncgroups.toast.mods": "«%s»: включено модов — %d",
-  "syncgroups.config.alias": "Альт-адреса: %s",
-  "syncgroups.config.alias.on": "перенаправляются",
-  "syncgroups.config.alias.off": "отдельно",
-  "syncgroups.config.alias.tip": "При входе по адресу, указанному как алиас другого сервера (aliases в groups.json), папки алиаса связываются с папками основного сервера — мод читает и пишет те же данные. Нужна поддержка симлинков (в Windows — режим разработчика). Выключено: алиас только выбирает группу, папки остаются раздельными."
+  "syncgroups.toast.mods": "«%s»: включено модов — %d"
 }

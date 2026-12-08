@@ -243,8 +243,9 @@ public final class SyncEngine {
         if (aliasKey.equals(canonicalKey)) {
             return;
         }
-        if (!config.aliasRedirect) {
-            Diag.info("ALIAS: redirect disabled in paths.json (aliasRedirect=false) — paths stay separate");
+        if (!config.symlinkMode() && !config.aliasRedirect) {
+            // Copy mode only: the user asked for separate folders per address.
+            Diag.info("ALIAS: aliasRedirect=false in copy mode — the alias keeps its own folder");
             return;
         }
         // Redirecting needs symlinks whatever the sync mode is; without support the
@@ -271,7 +272,11 @@ public final class SyncEngine {
                     try {
                         if ("dir".equals(root.mode)) {
                             Path aliasPath = rootDir.resolve(aliasName);
-                            Path canonicalPath = rootDir.resolve(canonicalName2);
+                            // Symlink mode: aliases are part of "every synced address points
+                            // at the group folder", so link straight there (no link-to-a-link).
+                            Path canonicalPath = useSymlinks(root)
+                                    ? syncDir(group.id, spec.modId, root)
+                                    : rootDir.resolve(canonicalName2);
                             if (DirOps.linksTo(aliasPath, canonicalPath)) {
                                 continue;
                             }
