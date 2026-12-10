@@ -17,6 +17,8 @@ dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+    // Bundled by Fabric Loader 0.20.1 at runtime.
+    compileOnly "io.github.llamalad7:mixinextras-fabric:0.5.5"
     // Optional at runtime: only the modmenu entrypoint touches it.
     compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
 }
@@ -44,4 +46,22 @@ java {
 
 tasks.withType(JavaCompile).configureEach {
     it.options.release = 25
+}
+
+sourceSets {
+    regression {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += compileClasspath
+    }
+}
+
+tasks.register('storageRegression', JavaExec) {
+    workingDir layout.buildDirectory.get().asFile
+    classpath = sourceSets.regression.runtimeClasspath
+    mainClass = 'com.craftsync.syncgroups.core.StorageRegression'
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('storageRegression')
 }

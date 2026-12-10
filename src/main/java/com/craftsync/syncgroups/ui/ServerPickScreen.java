@@ -110,7 +110,7 @@ public class ServerPickScreen extends Screen {
         // Never a dead end: with fewer than two picked the button says what is
         // missing instead of silently doing nothing.
         if (picked.size() < 2) {
-            hint = Component.translatable("syncgroups.pick.needTwoPicked", picked.size());
+            hint = Component.translatable("syncgroups.pick.needTwoPicked", 2 - picked.size());
             return;
         }
         minecraft.setScreenAndShow(new CreateGroupScreen(this, doneScreen, picked));

@@ -26,7 +26,7 @@ import java.util.Map;
 public class SyncGroupsScreen extends Screen {
 
     private static final int ROW_HEIGHT = 22;
-    private static final int VISIBLE_ROWS = 6;
+    private int visibleRows = 6;
 
     private final Screen parent;
     /** The mod menu screen, when this screen was opened from it. */
@@ -142,33 +142,32 @@ public class SyncGroupsScreen extends Screen {
     protected void init() {
         // Also runs when we come back from the confirm dialog, which had replaced us.
         open = true;
+        visibleRows = Math.max(1, Math.min(6, (height - 168) / ROW_HEIGHT));
         rebuildRows();
-        // Removing rows while scrolled used to leave the window past the end: an
-        // empty list with live buttons until the wheel moved.
-        scroll = Math.max(0, Math.min(scroll, Math.max(0, rows.size() - VISIBLE_ROWS)));
-        // Rename/Recolor/Remove act on the row picked with a click; all three sit
-        // on one footer line so the rows stay readable.
-        int ax = width / 2 - 155;
-        if (width < 480) {
-            ax = Math.max(8, width / 2 - 156);
-        }
+        // Keep the list above the footer even when the window is short.
+        scroll = Math.max(0, Math.min(scroll, Math.max(0, rows.size() - visibleRows)));
+        int footerWidth = Math.min(320, width - 16);
+        int ax = (width - footerWidth) / 2;
+        int buttonWidth = (footerWidth - 12) / 4;
+        int step = buttonWidth + 4;
         rename = Button.builder(Component.translatable("syncgroups.manage.rename"), b -> askRename())
-                .bounds(ax, height - 76, 74, 20)
+                .bounds(ax, height - 76, buttonWidth, 20)
                 .build();
         recolor = Button.builder(Component.translatable("syncgroups.manage.recolor"), b -> askRecolor())
-                .bounds(ax + 78, height - 76, 74, 20)
+                .bounds(ax + step, height - 76, buttonWidth, 20)
                 .build();
         mods = Button.builder(Component.translatable("syncgroups.manage.mods"), b -> askMods())
-                .bounds(ax + 156, height - 76, 74, 20)
+                .tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("syncgroups.manage.mods.tip")))
+                .bounds(ax + 2 * step, height - 76, buttonWidth, 20)
                 .build();
         remove = Button.builder(Component.translatable("syncgroups.manage.remove"), b -> askRemove())
-                .bounds(ax + 234, height - 76, 74, 20)
+                .bounds(ax + 3 * step, height - 76, buttonWidth, 20)
                 .build();
         // Whole-group dissolve gets its own clearly-labelled button: the destructive
         // "remove every server and copy everything out" action must not share a slot
         // with per-server removal.
         dissolve = Button.builder(Component.translatable("syncgroups.manage.dissolve"), b -> askDissolve())
-                .bounds(ax, height - 100, 312, 20)
+                .bounds(ax, height - 100, footerWidth, 20)
                 .build();
         addRenderableWidget(dissolve);
         addRenderableWidget(rename);
@@ -202,12 +201,11 @@ public class SyncGroupsScreen extends Screen {
         }
         boolean hasServer = selection == Selection.SERVER && selectedServerRow() != null;
         boolean hasGroup = selection == Selection.GROUP && selectedRow() != null;
-        boolean hasAny = hasServer || hasGroup;
-        rename.active = hasGroup && !busy;      // group-level: renames the tag
-        recolor.active = hasGroup && !busy;     // group-level: recolors the tag
-        remove.active = hasServer && !busy;     // server-level: removes this server
-        mods.active = hasGroup && !busy;        // group-level: which mods this group syncs
-        dissolve.active = hasGroup && !busy;    // group-level: dissolves everything
+        rename.active = hasGroup && !busy;
+        recolor.active = hasGroup && !busy;
+        remove.active = hasServer && !busy;
+        mods.active = (hasServer || hasGroup) && !busy;
+        dissolve.active = hasGroup && !busy;
     }
 
     /**
@@ -222,7 +220,7 @@ public class SyncGroupsScreen extends Screen {
             return;
         }
         if (row.group().servers.size() > 2) {
-            removeServer(row); // store.update only — no data is copied
+            removeServer(row);
             return;
         }
         // Two-server group: removing either server dissolves the whole group. That
@@ -354,9 +352,6 @@ public class SyncGroupsScreen extends Screen {
                     SyncGroupsMod.LOGGER.info("Group '{}' dissolved", row.group().tag);
                 }
             } catch (IOException | RuntimeException e) {
-                // RuntimeException too: DirOps throws DirOps.UncheckedIOException out of a
-                // delete walk, and letting that escape would leave the screen stuck on
-                // "busy" with nothing in the log.
                 SyncGroupsMod.LOGGER.error("Failed to remove server from group", e);
                 failure = String.valueOf(e.getMessage());
             }
@@ -380,7 +375,7 @@ public class SyncGroupsScreen extends Screen {
         super.extractRenderState(g, mouseX, mouseY, partialTick);
         g.centeredText(font, title, width / 2, 16, 0xFFFFFF);
         int x0 = width / 2 - 150;
-        for (int i = scroll; i < rows.size() && i < scroll + VISIBLE_ROWS; i++) {
+        for (int i = scroll; i < rows.size() && i < scroll + visibleRows; i++) {
             Row row = rows.get(i);
             int y = 40 + (i - scroll) * ROW_HEIGHT;
             boolean rowSelected = selection == Selection.SERVER
@@ -416,9 +411,10 @@ public class SyncGroupsScreen extends Screen {
         }
         if (busy) {
             g.centeredText(font, Component.translatable("syncgroups.manage.busy"),
-                    width / 2, height - 106, 0xE0C060);
+                    width / 2, height - 122, 0xE0C060);
         } else if (error != null) {
-            g.centeredText(font, error, width / 2, height - 106, 0xFF5555);
+            g.centeredText(font, SyncGroupsScreen.clip(font, error.getString(), width - 16),
+                    width / 2, height - 122, 0xFF5555);
         }
     }
 
@@ -447,7 +443,7 @@ public class SyncGroupsScreen extends Screen {
     public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubled) {
         int x0 = width / 2 - 150;
         double mx = event.x(), my = event.y();
-        for (int i = scroll; i < rows.size() && i < scroll + VISIBLE_ROWS; i++) {
+        for (int i = scroll; i < rows.size() && i < scroll + visibleRows; i++) {
             Row row = rows.get(i);
             int y = 40 + (i - scroll) * ROW_HEIGHT;
             if (mx >= x0 && mx < x0 + 300 - 100 && my >= y - 1 && my < y + ROW_HEIGHT - 2) {
@@ -476,7 +472,7 @@ public class SyncGroupsScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        int maxScroll = Math.max(0, rows.size() - VISIBLE_ROWS);
+        int maxScroll = Math.max(0, rows.size() - visibleRows);
         int newScroll = Math.max(0, Math.min(maxScroll, scroll - (int) Math.signum(scrollY)));
         if (newScroll != scroll) {
             scroll = newScroll;
@@ -494,7 +490,8 @@ public class SyncGroupsScreen extends Screen {
 
     @Override
     public void onClose() {
-        // Back goes to the mod menu when we came from there; the wizard parent chain otherwise.
-        minecraft.setScreenAndShow(backScreen != null ? backScreen : parent);
+        if (!busy) {
+            minecraft.setScreenAndShow(backScreen != null ? backScreen : parent);
+        }
     }
 }

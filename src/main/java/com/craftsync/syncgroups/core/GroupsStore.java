@@ -9,11 +9,15 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
- * Reads/writes {@code .minecraft/syncgroups/groups.json}.
+ * Reads and writes {@code config/syncgroups/groups.json}.
  * Enforces the "one server = one group" invariant from the spec (§5.4).
  */
 public final class GroupsStore {
@@ -21,12 +25,16 @@ public final class GroupsStore {
     private static final Logger LOGGER = LoggerFactory.getLogger("syncgroups/groups");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
-    public static class Root {
-        public List<Group> groups = new ArrayList<>();
+    private static final int FORMAT = 2;
+
+    private static final class Root {
+        int format;
+        List<Group> groups = new ArrayList<>();
     }
 
     private final Path file;
     private final Root root = new Root();
+    private boolean loadFailed;
 
     public GroupsStore(Path file) {
         this.file = file;
@@ -34,41 +42,87 @@ public final class GroupsStore {
     }
 
     private void load() {
-        if (!Files.exists(file)) {
+        if (Files.notExists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
         try {
             Root parsed = GSON.fromJson(Files.readString(file), Root.class);
-            if (parsed != null && parsed.groups != null) {
-                root.groups.clear();
-                root.groups.addAll(parsed.groups);
+            if (parsed == null || parsed.groups == null || parsed.format > FORMAT) {
+                throw new IOException("Missing groups list or unsupported file format");
             }
-            // Fields added after 0.3.0 may be absent (or explicitly null) in an
-            // existing file. Normalising here keeps every reader free of null checks.
-            for (Group g : root.groups) {
-                if (g.servers == null) {
-                    g.servers = new ArrayList<>();
+            Set<String> ids = new HashSet<>();
+            for (Group group : parsed.groups) {
+                if (group == null || group.id == null || !group.id.matches("[a-zA-Z0-9_-]+")
+                        || group.id.startsWith("_") || !ids.add(group.id)) {
+                    throw new IOException("Invalid or duplicate group ID");
                 }
-                if (g.names == null) {
-                    g.names = new java.util.LinkedHashMap<>();
-                }
-                if (g.aliases == null) {
-                    g.aliases = new java.util.LinkedHashMap<>();
-                }
-                if (g.mods == null) {
-                    g.mods = new ArrayList<>();
-                }
-                if (g.color == null || !g.color.matches("#[0-9a-fA-F]{6}")) {
-                    g.color = "#55FFAA";
-                }
+                normalize(group, parsed.format < FORMAT);
             }
+            root.groups.addAll(parsed.groups);
         } catch (Exception e) {
-            // A corrupt groups.json must not silently wipe group metadata.
-            LOGGER.error("Failed to parse {}, starting with empty group list (file kept on disk)", file, e);
+            loadFailed = true;
+            LOGGER.error("Could not read {}; changes are blocked to preserve the file", file, e);
+        }
+    }
+
+    private static void normalize(Group group, boolean legacy) {
+        Set<String> keys = new LinkedHashSet<>();
+        var rawAddresses = group.rawAddresses;
+        group.rawAddresses = new LinkedHashMap<>();
+        if (rawAddresses != null) {
+            rawAddresses.forEach(group::rememberAddress);
+        }
+        if (group.servers != null) {
+            for (String address : group.servers) {
+                String key = ServerKey.normalize(address);
+                if (!key.isEmpty() && keys.add(key)) {
+                    group.rawAddresses.computeIfAbsent(key, ignored -> address);
+                }
+            }
+        }
+        group.servers = new ArrayList<>(keys);
+
+        var names = new LinkedHashMap<String, String>();
+        if (group.names != null) {
+            group.names.forEach((key, name) -> {
+                if (name != null && !name.isBlank()) {
+                    names.putIfAbsent(ServerKey.normalize(key), name);
+                }
+            });
+        }
+        group.names = names;
+
+        var aliases = new LinkedHashMap<String, String>();
+        if (group.aliases != null) {
+            group.aliases.forEach((alias, target) -> {
+                String key = ServerKey.normalize(alias);
+                String member = ServerKey.normalize(target);
+                if (!key.isEmpty() && !keys.contains(key) && keys.contains(member)) {
+                    aliases.putIfAbsent(key, member);
+                    group.rawAddresses.putIfAbsent(key, alias);
+                }
+            });
+        }
+        group.aliases = aliases;
+        if (group.mods != null) {
+            group.mods.removeIf(id -> id == null || id.isBlank());
+            if (legacy && group.mods.isEmpty()) {
+                group.mods = null;
+            }
+        }
+        if (group.tag == null || group.tag.isBlank()) {
+            group.tag = group.id;
+        }
+        if (group.color == null || !group.color.matches("#[0-9a-fA-F]{6}")) {
+            group.color = "#55FFAA";
         }
     }
 
     public synchronized void save() throws IOException {
+        if (loadFailed) {
+            throw new IOException("Fix groups.json and restart before changing groups");
+        }
+        root.format = FORMAT;
         Files.createDirectories(file.getParent());
         // Temp + move: a truncated groups.json loads as "no groups", which would
         // orphan every config/syncgroups/<gid> tree on disk.
@@ -82,12 +136,20 @@ public final class GroupsStore {
     }
 
     public synchronized Optional<Group> byServer(String serverKey) {
-        Optional<Group> direct = root.groups.stream().filter(g -> g.contains(serverKey)).findFirst();
-        if (direct.isPresent()) {
-            return direct;
+        var direct = root.groups.stream().filter(g -> g.contains(serverKey)).limit(2).toList();
+        if (!direct.isEmpty()) {
+            return direct.size() == 1 ? Optional.of(direct.getFirst()) : Optional.empty();
         }
-        // Config-defined aliases: an aliased address shares the canonical server's storage.
-        return root.groups.stream().filter(g -> g.canonicalOf(serverKey) != null).findFirst();
+        Group match = null;
+        for (Group group : root.groups) {
+            if (group.canonicalOf(serverKey) != null) {
+                if (match != null) {
+                    return Optional.empty(); // An ambiguous alias must not select a data source.
+                }
+                match = group;
+            }
+        }
+        return Optional.ofNullable(match);
     }
 
     public synchronized Optional<Group> byId(String id) {
@@ -99,11 +161,13 @@ public final class GroupsStore {
     }
 
     public synchronized void add(Group group) throws IOException {
-        // Invariant: no server may appear in two groups.
-        for (String server : group.servers) {
-            byServer(server).ifPresent(existing -> {
-                throw new IllegalStateException("Server " + server + " already in group " + existing.id);
-            });
+        for (String server : group.addresses()) {
+            if (root.groups.stream().anyMatch(existing -> existing.accepts(server))) {
+                throw new IllegalStateException("Server " + server + " is already in a group");
+            }
+        }
+        if (contains(group.id) || group.servers.isEmpty()) {
+            throw new IOException("Invalid new group: " + group.id);
         }
         root.groups.add(group);
         try {
@@ -117,14 +181,29 @@ public final class GroupsStore {
     }
 
     public synchronized void remove(Group group) throws IOException {
-        if (!root.groups.removeIf(g -> g.id.equals(group.id))) {
+        for (int i = 0; i < root.groups.size(); i++) {
+            if (!root.groups.get(i).id.equals(group.id)) {
+                continue;
+            }
+            Group previous = root.groups.remove(i);
+            try {
+                save();
+            } catch (IOException e) {
+                root.groups.add(i, previous);
+                throw e;
+            }
             return;
         }
-        try {
-            save();
-        } catch (IOException e) {
-            root.groups.add(group);
-            throw e;
+    }
+
+    synchronized void rememberServer(String groupId, String key, String address, String name) throws IOException {
+        Group latest = byId(groupId).orElse(null);
+        if (latest != null && latest.accepts(key)) {
+            Group updated = latest.copyOf();
+            boolean changed = updated.rememberAddress(key, address);
+            if (updated.rememberName(key, name) || changed) {
+                update(updated);
+            }
         }
     }
 

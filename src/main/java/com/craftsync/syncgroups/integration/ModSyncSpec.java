@@ -13,7 +13,7 @@ import java.util.stream.Stream;
  * version without touching code (spec §2).
  *
  * Placeholders inside patterns, substituted from the server identity:
- * {@code {server}} (address as typed, lowercased), {@code {host}}, {@code {port}},
+ * {@code {server}} (address as typed), {@code {host}}, {@code {port}},
  * {@code {name}} (server-list entry name).
  */
 public class ModSyncSpec {
@@ -33,6 +33,13 @@ public class ModSyncSpec {
         this.integrity = integrity;
         this.closeWait = closeWait;
         this.roots.addAll(List.of(roots));
+    }
+
+    /** Distant Horizons escapes its default NAME_ONLY storage folder. */
+    public static String distantHorizonsFolder(String name) {
+        name = name.replaceAll("[\\\\/:*?\"<>|]", "");
+        return name.isBlank() ? null : java.net.URLEncoder.encode(name, java.nio.charset.StandardCharsets.UTF_8)
+                .replace("-", "%2D").replace("_", "%5F").replace(".", "%2E");
     }
 
     /**
@@ -61,9 +68,33 @@ public class ModSyncSpec {
          * (the folder name in dir mode, the file prefix in prefix mode). Null when a
          * placeholder has no value — same contract as {@link #resolvePrimary}.
          */
-        public String resolveName(java.util.Map<String, String> vars) {
+        public String resolveName(Map<String, String> vars) {
+            String name = substitute(pattern, vars);
+            if (name == null || name.isBlank()) {
+                return null;
+            }
+            if ("Distant_Horizons_server_data".equals(path) && "{name}".equals(pattern)) {
+                return distantHorizonsFolder(name);
+            }
+            return safe(name);
+        }
+
+        public String legacyName(Map<String, String> vars) {
             String name = substitute(pattern, vars);
             return name == null || name.isBlank() ? null : safe(name);
+        }
+
+        /** Return the address-independent part of a matching filename. */
+        public String suffix(String prefix, String filename) {
+            if (!filename.startsWith(prefix)) {
+                return null;
+            }
+            String suffix = filename.substring(prefix.length());
+            if ("config/litematica".equals(path) && "litematica_{server}".equals(pattern)
+                    && !suffix.equals(".json") && !(suffix.startsWith("_dim_") && suffix.endsWith(".json"))) {
+                return null; // a.example and a.example.net aren't the same profile
+            }
+            return suffix;
         }
 
         /** Stable folder name for this root inside the group's sync dir. */
@@ -71,43 +102,32 @@ public class ModSyncSpec {
             return path.replaceAll("[^a-zA-Z0-9]", "_");
         }
 
-        /** All existing per-server data entries for the given variables. */
-        public List<Path> resolveExisting(Path gameDir, Map<String, String> vars) {
-            Path root = gameDir.resolve(path);
-            if (!Files.isDirectory(root)) {
-                return List.of();
-            }
-            String name = substitute(pattern, vars);
-            // A pattern of only {port} (empty by design) would resolve to the root
-            // itself and make one server's data the sync source for all of them.
-            if (name == null || name.isBlank()) {
+        /** Includes dangling and unexpected entries so callers can verify their type. */
+        public List<Path> resolveExisting(Path gameDir, Map<String, String> vars) throws java.io.IOException {
+            Path entry = resolvePrimary(gameDir, vars);
+            if (entry == null || Files.notExists(entry.getParent())) {
                 return List.of();
             }
             if ("prefix".equals(mode)) {
-                String prefix = safe(name);
-                try (Stream<Path> s = Files.list(root)) {
-                    return s.filter(p -> p.getFileName().toString().startsWith(prefix)).toList();
-                } catch (Exception e) {
-                    return List.of();
+                String prefix = entry.getFileName().toString();
+                try (Stream<Path> s = Files.list(entry.getParent())) {
+                    return s.filter(p -> suffix(prefix, p.getFileName().toString()) != null).toList();
                 }
             }
-            Path p = root.resolve(safe(name));
-            return Files.isDirectory(p) ? List.of(p) : List.of();
+            return Files.notExists(entry, java.nio.file.LinkOption.NOFOLLOW_LINKS) ? List.of() : List.of(entry);
         }
 
-        /**
-         * Where to place pulled data when nothing local exists yet, or null when
-         * the root cannot be resolved (no value for one of its placeholders).
-         * Never falls back to the root directory itself: {@code root.resolve("")}
-         * is the whole root, so a missing {@code {name}} would otherwise pull one
-         * server's Distant Horizons folder over every other server's.
-         */
+        /** Null when the name is unresolved. Never interprets the root itself as per-server data. */
         public Path resolvePrimary(Path gameDir, Map<String, String> vars) {
-            String name = substitute(pattern, vars);
-            if (name == null || name.isBlank()) {
+            String name = resolveName(vars);
+            if (name == null) {
                 return null;
             }
-            return gameDir.resolve(path).resolve(safe(name));
+            Path base = gameDir.resolve(path).normalize();
+            if (!base.startsWith(gameDir) || base.equals(gameDir)) {
+                throw new IllegalArgumentException("Storage root must be inside the game directory: " + path);
+            }
+            return base.resolve(name);
         }
 
         /**
@@ -116,6 +136,9 @@ public class ModSyncSpec {
          * not, because an empty value resolves to the shared root directory.
          */
         private static String substitute(String pattern, Map<String, String> vars) {
+            if (pattern == null || pattern.matches("\\.+")) {
+                return null;
+            }
             String s = pattern;
             for (String ph : new String[]{"name", "server", "host"}) {
                 if (!s.contains("{" + ph + "}")) {
@@ -129,7 +152,8 @@ public class ModSyncSpec {
                 }
                 s = s.replace("{" + ph + "}", value);
             }
-            return s.replace("{port}", vars.getOrDefault("port", ""));
+            s = s.replace("{port}", vars.getOrDefault("port", ""));
+            return s.matches("\\.+") ? null : s;
         }
 
         private static String safe(String name) {

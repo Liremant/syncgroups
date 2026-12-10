@@ -29,41 +29,78 @@ folder on first launch and does nothing until you make a group.
 2. Pick at least two saved servers and press **Next**.
 3. Choose a tag (16 characters max) and a color.
 
-The first selected server that has data for a given mod seeds that mod's folder.
-Any other server's differing data is moved to `_backups/` rather than merged, so
-nothing is lost, but the group starts from one server's map. A server can belong
-to only one group.
+In Copies and Symlinks, the first server in the group with existing data for a
+mod seeds its shared folder. Differing local data goes to the group's `_backups/`
+when the shared data replaces it. Each server can belong to one group.
 
-## The two modes
+Select a server row and open **Mods** to change what its group syncs. You can
+clear every checkbox or restore the default with **Use all supported mods**.
+Missing mods keep their saved selections. In `groups.json` format 2, a missing
+`mods` field means all supported mods and `"mods": []` means none. Older empty
+lists load as all supported mods.
 
-**Copies** (default). On join, the group's data is copied into that server's
-folder. On leave — and every few minutes while playing — the local folder is
-copied back into the group. Server folders stay ordinary directories, so you can
-inspect or back them up yourself.
+Pack makers can add aliases inside a group in `config/syncgroups/groups.json`.
+An alias also works from Direct Connection, without an entry in the server list.
 
-**Symlinks.** The per-server folder is replaced by a relative symlink into the
-shared group folder. Every grouped server works on literally the same files, and
-there is nothing to push. On Windows this needs Developer Mode or an
-administrator account; without it the mod falls back with a warning in the log.
-Litematica's per-server files (`litematica_<address>*.json`) stay on copies in
-both modes — they are individual files, not folders.
+```json
+{
+  "id": "survival",
+  "tag": "Survival",
+  "servers": ["play.example.net", "backup.example.net:25566"],
+  "aliases": {"alt.example.org:25565": "play.example.net"},
+  "names": {"play.example.net": "Main", "backup.example.net:25566": "Backup"}
+}
+```
 
-Switching modes converts the folders on disk rather than just flipping a flag.
-The conversion runs in the background, and if you switch while a world is open
-it waits until the next launch, because the mods have their storage in use.
-Nothing is deleted during a conversion: if both the local folder and the group
-folder hold data and they differ, the local one is moved to `_backups/`.
+Each alias value must match a key in `servers`. Include the port if players
+enter it. `alt.example.org:25565` and `alt.example.org` are separate keys. The
+`names` map supplies saved server names for Distant Horizons. Keep legacy alias
+entries and their remembered names through the first launch after upgrading.
+Sync Groups uses them to identify and detach old links to local mod folders.
+
+## Sync modes
+
+`syncMode` in `config/syncgroups/paths.json` is one of `copy`, `symlink` and `redirect`.
+
+**Copies** (default) prepares a local working copy for each joined address,
+including aliases. Changes publish to the group after leaving and periodically
+while playing. Litematica profiles are copied with the joined address in their
+filenames.
+
+**Symlinks** points each joined address's directory-shaped storage at the group
+folder using relative links. Litematica's per-server JSON files still use
+copies. If Windows cannot create directory links, Sync Groups starts in Copies
+for that run. Developer Mode or administrator rights enable link creation.
+
+**Address redirection** gives supported mods the first server's storage identity
+while Minecraft connects to the address you entered. In the example above,
+`play.example.net` supplies the address and `Main` supplies the Distant Horizons
+name for every member and alias. Litematica looks up both its JSON files and its
+area selections under that identity. If the group already has a shared snapshot,
+Sync Groups imports it into the first server's storage on the first redirected
+join. Future redirected joins work directly with those files. Unsupported mod
+versions keep their own storage in this mode.
+
+Mode changes take effect after restarting Minecraft. Switching back from
+redirection publishes the first server's data to the group snapshot. Sync Groups
+keeps backups of differing local data it replaces, and materializes managed
+links when their mode, mod selection or group membership changes.
 
 ## Supported mods
 
-| Mod | Where it keeps per-server data |
-| --- | --- |
-| Xaero's Minimap (25.3+) | `xaero/minimap/Multiplayer_<host>/` |
-| Xaero's World Map (1.39+) | `xaero/world-map/Multiplayer_<host>/` |
-| Litematica | `config/litematica/litematica_<address>*.json`, `area_selections_per_world/<address>/` |
-| Bobby | `.bobby/<address with ':' as '_'>/` |
-| Distant Horizons | `Distant_Horizons_server_data/<server list name>/` |
-| Voxy (0.2.x) | `.voxy/saves/<address with ':' as '_'>/` |
+| Mod | Per-server storage | Address redirection on Minecraft 26.3 |
+| --- | --- | --- |
+| Xaero's Minimap | `xaero/minimap/Multiplayer_<host>/` | 26.6.2 |
+| Xaero's World Map | `xaero/world-map/Multiplayer_<host>/` | 1.47.2 |
+| Litematica | `config/litematica/litematica_<address>*.json`, `config/litematica/area_selections_per_world/<address>/` | 0.29.1 with MaLiLib 0.30.2 |
+| Bobby | `.bobby/<address with ':' as '_'>/` | 5.2.16+mc26.3 |
+| Distant Horizons | `Distant_Horizons_server_data/<escaped server-list name>/` | 3.4.1, client-side storage |
+| Voxy | `.voxy/saves/<address with ':' as '_'>/` | 0.2.21-beta |
+
+Distant Horizons uses the first server's saved name for redirection. Its own
+server-provided storage keys and save-path overrides can take precedence. The
+default disk path matches `NAME_ONLY`. Xaero's address-based storage must be
+enabled for its address hooks to apply.
 
 Voxy nests a hash of the world seed and dimension *inside* its per-server
 folder. That inner layer is never derived by the mod: it is whatever Voxy wrote
@@ -91,7 +128,7 @@ config/syncgroups/
   paths.json           paths and settings
   diagnostics.log      what the mod did, in order
   <group>/<mod>/<root>/  the shared data
-  _backups/            local folders displaced by a conversion
+  <group>/_backups/    local data displaced by a pull or conversion
   _dissolved/          groups you deleted
 ```
 
@@ -104,7 +141,7 @@ Mod Menu → Sync Groups, or edit `paths.json` by hand:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `syncMode` | `copy` | `copy` or `symlink` |
+| `syncMode` | `copy` | `copy`, `symlink` or `redirect` |
 | `periodicPushMinutes` | `5` | How often the local folder is pushed while playing |
 | `storageCloseTimeoutSeconds` | `30` | How long to wait for a mod to close its files on leave; a push can spend it twice, once waiting for quiet and once for closure |
 | `pushQuiescenceMs` | `1500` | How long files must stop changing before a push counts as safe |
@@ -119,10 +156,9 @@ fix for pushes that get skipped.
 
 ## Troubleshooting
 
-The mod logs every decision — which server it resolved, which group matched,
-which paths it touched, how many files and bytes moved. When sync appears to do
-nothing, read `config/syncgroups/diagnostics.log` from the top. It is the only
-file worth attaching to a bug report.
+`config/syncgroups/diagnostics.log` records which address joined, which group
+matched and where each mod's files were read or written. Attach it when
+reporting a sync problem.
 
 ## Building
 
@@ -130,18 +166,12 @@ file worth attaching to a bug report.
 JAVA_HOME=/usr/lib/jvm/java-25-temurin ./gradlew build
 ```
 
-The jar lands in `build/libs/`. There is no Yarn mapping for 26.x, so the code
-uses Mojang's official names directly and Loom runs without remapping.
+The build runs the disk regression checks and writes the JAR to `build/libs/`.
+The code uses Mojang’s official names and Loom runs without remapping.
 
 ## Credits
 
-- **Address redirection for aliased servers** — the idea of making a server
-  address resolve to another one's storage comes from
-  [ImGRUI/alt-sync](https://github.com/ImGRUI/alt-sync), which does it by
-  mixin-ing into each supported mod. This mod implements the same idea on its own
-  folder layer (relative symlinks between the alias and canonical paths), so it
-  needs no per-mod mixins and works for every supported mod at once. No code was
-  copied — the implementation here is original.
+- **ImGRUI** for inspiring the address-redirection mode with [Alt Sync](https://github.com/ImGRUI/alt-sync).
 
 ## License
 

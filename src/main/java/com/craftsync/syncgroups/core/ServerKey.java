@@ -20,7 +20,7 @@ public final class ServerKey {
 
     /** Returns e.g. {@code mc.example.com:25565} or {@code mc.example.com}; never null. */
     public static String normalize(String address) {
-        String s = address == null ? "" : address.trim().toLowerCase();
+        String s = address == null ? "" : address.trim().toLowerCase(java.util.Locale.ROOT);
         if (s.contains("://")) {
             try {
                 URI uri = new URI(s);
@@ -35,6 +35,11 @@ public final class ServerKey {
             s = s.substring(0, s.length() - 1);
         }
         return s;
+    }
+
+    static boolean canUseForStorage(String address) {
+        return address != null && address.matches("[\\p{L}\\p{M}0-9.:%_\\[\\]-]+")
+                && !address.matches("\\.+");
     }
 
     /** Filesystem-safe variant (hosts are mostly safe, but be defensive). */

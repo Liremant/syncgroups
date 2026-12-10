@@ -57,28 +57,33 @@ public final class PathsConfig {
     public boolean showMenuButton = true;
     /** Mask server addresses in the mod's own screens (privacy on stream/screenshots). */
     public boolean hideServerAddresses = false;
-    /**
-     * Copy mode only: link an aliased address's folders to the canonical server's
-     * ones, so a mod that only knows the alias address reads and writes the same
-     * data. In symlink mode aliases always point at the group folder — that is what
-     * the mode means — so this flag is ignored there. Needs symlink support
-     * (Windows: Developer Mode); without it aliases keep separate folders.
-     */
-    public boolean aliasRedirect = true;
-    /**
-     * "copy" — the group folder holds copies that are pulled on join and pushed
-     * on leave; local data stays real and self-contained.
-     * "symlink" — the local per-server folder becomes a link into the group
-     * folder, so every grouped server reads and writes the same files.
-     * Symlink mode applies to directory-shaped roots only (Xaero, Bobby, DH);
-     * Litematica-style per-file roots always stay on copies.
-     */
-    /** Written by the settings screen (render thread) and read by the conversion/push threads. */
+    /** "copy", "symlink", or "redirect". */
     public volatile String syncMode = "copy";
     public Map<String, ModSyncSpec> mods = new LinkedHashMap<>();
 
+    // Storage stays in the same mode while the client and its mods have files open.
+    private transient SyncMode runningMode;
+    private transient SyncMode launchMode;
+
+    public SyncMode launchMode() {
+        return launchMode;
+    }
+
+    public SyncMode mode() {
+        return SyncMode.fromId(syncMode);
+    }
+
+    public void startIn(SyncMode mode) {
+        launchMode = mode();
+        runningMode = mode;
+    }
+
+    public SyncMode activeMode() {
+        return runningMode == null ? mode() : runningMode;
+    }
+
     public boolean symlinkMode() {
-        return "symlink".equalsIgnoreCase(syncMode);
+        return activeMode() == SyncMode.SYMLINK;
     }
 
     public static PathsConfig loadOrCreate(Path file) {

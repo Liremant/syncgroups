@@ -2,172 +2,152 @@ package com.craftsync.syncgroups.ui;
 
 import com.craftsync.syncgroups.SyncGroupsMod;
 import com.craftsync.syncgroups.integration.PathsConfig;
+import com.craftsync.syncgroups.integration.SyncMode;
+import com.mojang.blaze3d.Blaze3D;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-/**
- * Mod Menu settings screen. Vanilla widgets only — no cloth-config dependency
- * for what amounts to three controls. Edits apply to the live config object and
- * are written to disk on close.
- */
 public class ConfigScreen extends Screen {
-
     private final Screen parent;
-    /** Result of the last mode switch, shown under the button. */
-    private Component status;
+    private Component error;
+    private Button autosave;
 
     public ConfigScreen(Screen parent) {
         super(Component.translatable("syncgroups.config.title"));
         this.parent = parent;
     }
 
-    private PathsConfig cfg() {
-        return SyncGroupsMod.config();
-    }
-
     @Override
     protected void init() {
-        PathsConfig cfg = cfg();
-        int cx = width / 2 - 155;
-        int y = 44;
-        int w = 310;
-        int h = 20;
-        int gap = 26;
+        PathsConfig cfg = SyncGroupsMod.config();
+        int w = Math.min(320, width - 16);
+        int x = (width - w) / 2;
+        int half = (w - 4) / 2;
+        int right = x + half + 4;
+        int top = Math.max(30, (height - 184) / 2);
 
-        addRenderableWidget(Button.builder(tagsLabel(cfg), b -> {
-            cfg.showGroupTags = !cfg.showGroupTags;
-            b.setMessage(tagsLabel(cfg));
-            if (!SyncGroupsMod.saveConfig()) {
-                status = Component.translatable("syncgroups.config.saveFailed");
-            }
-        }).tooltip(tip("syncgroups.config.tags.tip")).bounds(cx, y, w, h).build());
-        y += gap;
+        addRenderableWidget(CycleButton.builder(
+                        (SyncMode mode) -> Component.translatable("syncgroups.config.mode." + mode.id()), cfg.mode())
+                .withValues(SyncMode.values())
+                .withTooltip(mode -> tip("syncgroups.config.mode." + mode.id() + ".tip"))
+                .create(x, top, w, 20, Component.translatable("syncgroups.config.mode"), (button, mode) -> {
+                    if (!SyncGroupsMod.saveMode(mode)) {
+                        button.setValue(cfg.mode());
+                        error = Component.translatable("syncgroups.config.saveFailed");
+                    } else {
+                        error = null;
+                    }
+                    updateAutosave(cfg);
+                }));
 
-        addRenderableWidget(Button.builder(modeLabel(cfg), b -> {
-            String outcome = SyncGroupsMod.applySyncMode(!cfg.symlinkMode());
-            b.setMessage(modeLabel(cfg));
-            // Say what actually happened: folders linked now, or the switch is
-            // recorded and applied later (next launch / next join).
-            status = Component.translatable("syncgroups.config.mode." + outcome);
-        }).tooltip(tip("syncgroups.config.mode.tip")).bounds(cx, y, w, h).build());
-        y += gap;
-
-        addRenderableWidget(Button.builder(pushLabel(cfg), b -> {
-            cfg.periodicPushMinutes = switch (cfg.periodicPushMinutes) {
+        autosave = addRenderableWidget(Button.builder(pushLabel(cfg), button -> {
+            int previous = cfg.periodicPushMinutes;
+            cfg.periodicPushMinutes = switch (previous) {
                 case 1 -> 2;
                 case 2 -> 5;
                 case 5 -> 10;
                 case 10 -> 30;
                 default -> 1;
             };
-            b.setMessage(pushLabel(cfg));
-            if (!SyncGroupsMod.saveConfig()) {
-                status = Component.translatable("syncgroups.config.saveFailed");
+            if (!save()) {
+                cfg.periodicPushMinutes = previous;
             }
-        }).tooltip(tip("syncgroups.config.push.tip")).bounds(cx, y, w, h).build());
-        y += gap + 8;
+            button.setMessage(pushLabel(cfg));
+        }).tooltip(tip("syncgroups.config.push.tip")).bounds(x, top + 24, half, 20).build());
+        updateAutosave(cfg);
 
-        addRenderableWidget(Button.builder(ipLabel(cfg), b -> {
+        addRenderableWidget(Button.builder(tagsLabel(cfg), button -> {
+            cfg.showGroupTags = !cfg.showGroupTags;
+            if (!save()) {
+                cfg.showGroupTags = !cfg.showGroupTags;
+            }
+            button.setMessage(tagsLabel(cfg));
+        }).tooltip(tip("syncgroups.config.tags.tip")).bounds(right, top + 24, half, 20).build());
+        addRenderableWidget(Button.builder(ipLabel(cfg), button -> {
             cfg.hideServerAddresses = !cfg.hideServerAddresses;
-            b.setMessage(ipLabel(cfg));
-            if (!SyncGroupsMod.saveConfig()) {
-                status = Component.translatable("syncgroups.config.saveFailed");
+            if (!save()) {
+                cfg.hideServerAddresses = !cfg.hideServerAddresses;
             }
-        }).tooltip(tip("syncgroups.config.hideips.tip")).bounds(cx, y, w, h).build());
-        y += gap;
-
-        addRenderableWidget(Button.builder(menuButtonLabel(cfg), b -> {
+            button.setMessage(ipLabel(cfg));
+        }).tooltip(tip("syncgroups.config.hideips.tip")).bounds(x, top + 48, half, 20).build());
+        addRenderableWidget(Button.builder(menuLabel(cfg), button -> {
             cfg.showMenuButton = !cfg.showMenuButton;
-            b.setMessage(menuButtonLabel(cfg));
-            if (!SyncGroupsMod.saveConfig()) {
-                status = Component.translatable("syncgroups.config.saveFailed");
+            if (!save()) {
+                cfg.showMenuButton = !cfg.showMenuButton;
             }
-        }).tooltip(tip("syncgroups.config.menubutton.tip")).bounds(cx, y, w, h).build());
-        y += gap;
+            button.setMessage(menuLabel(cfg));
+        }).tooltip(tip("syncgroups.config.menubutton.tip")).bounds(right, top + 48, half, 20).build());
 
-        addRenderableWidget(Button.builder(Component.translatable("syncgroups.config.openFolder"), b -> {
-            try {
-                // 26.3 moved this from Util.OS.openPath to Blaze3D.openPath.
-                com.mojang.blaze3d.Blaze3D.openPath(
-                        net.minecraft.client.Minecraft.getInstance().gameDirectory
-                                .toPath().resolve("config").resolve("syncgroups"));
-            } catch (Exception e) {
-                SyncGroupsMod.LOGGER.warn("Could not open the syncgroups folder", e);
-            }
-        }).tooltip(tip("syncgroups.config.openFolder.tip")).bounds(cx, y, w, h).build());
-        y += gap;
-
-        addRenderableWidget(Button.builder(Component.translatable("syncgroups.config.manage"), b ->
+        addRenderableWidget(Button.builder(Component.translatable("syncgroups.config.manage"), button ->
                         minecraft.setScreenAndShow(SyncGroupsMod.store().all().isEmpty()
-                                ? new ServerPickScreen(this, this, this) // nothing to manage yet: go straight to creation
-                                : new SyncGroupsScreen(this, this)))
-                .tooltip(tip("syncgroups.config.manage.tip")).bounds(cx, y, w, h).build());
-
-        addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
-                .bounds(width / 2 - 100, height - 28, 200, 20)
-                .build());
+                                ? new ServerPickScreen(this, this, this) : new SyncGroupsScreen(this, this)))
+                .bounds(x, top + 72, half, 20).build());
+        addRenderableWidget(Button.builder(Component.translatable("syncgroups.config.openFolder"), button ->
+                        Blaze3D.openPath(SyncGroupsMod.engine().rootDir))
+                .tooltip(tip("syncgroups.config.openFolder.tip")).bounds(right, top + 72, half, 20).build());
+        addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> onClose())
+                .bounds((width - w) / 2, height - 28, w, 20).build());
     }
 
-    /** Hover text for a settings button: the label stays short, the meaning lives here. */
+    private boolean save() {
+        boolean saved = SyncGroupsMod.saveConfig();
+        error = saved ? null : Component.translatable("syncgroups.config.saveFailed");
+        return saved;
+    }
+
+    private void updateAutosave(PathsConfig cfg) {
+        autosave.active = cfg.mode() != SyncMode.REDIRECT;
+    }
+
     private static Tooltip tip(String key) {
         return Tooltip.create(Component.translatable(key));
     }
 
     private static Component tagsLabel(PathsConfig cfg) {
-        return Component.translatable("syncgroups.config.tags",
-                onOff(cfg.showGroupTags));
-    }
-
-    private static Component modeLabel(PathsConfig cfg) {
-        return Component.translatable("syncgroups.config.mode",
-                Component.translatable(cfg.symlinkMode()
-                        ? "syncgroups.config.mode.symlink" : "syncgroups.config.mode.copy"));
+        return Component.translatable("syncgroups.config.tags", visibility(cfg.showGroupTags));
     }
 
     private static Component ipLabel(PathsConfig cfg) {
-        return Component.translatable("syncgroups.config.hideips",
-                Component.translatable(cfg.hideServerAddresses
-                        ? "syncgroups.config.hideips.hidden" : "syncgroups.config.hideips.shown"));
+        return Component.translatable("syncgroups.config.hideips", visibility(!cfg.hideServerAddresses));
     }
 
-    private static Component menuButtonLabel(PathsConfig cfg) {
-        return Component.translatable("syncgroups.config.menubutton",
-                onOff(cfg.showMenuButton));
+    private static Component menuLabel(PathsConfig cfg) {
+        return Component.translatable("syncgroups.config.menubutton", visibility(cfg.showMenuButton));
     }
 
     private static Component pushLabel(PathsConfig cfg) {
         return Component.translatable("syncgroups.config.push", cfg.periodicPushMinutes);
     }
 
-    private static Component onOff(boolean on) {
-        return Component.translatable(on ? "syncgroups.config.on" : "syncgroups.config.off");
+    private static Component visibility(boolean show) {
+        return Component.translatable(show ? "syncgroups.config.on" : "syncgroups.config.off");
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(g, mouseX, mouseY, partialTick);
-        g.centeredText(font, title, width / 2, 16, 0xFFFFFF);
+        g.centeredText(font, title, width / 2, 12, 0xFFFFFFFF);
+        PathsConfig cfg = SyncGroupsMod.config();
+        Component status = error;
+        if (status == null && cfg.mode() != cfg.activeMode()) {
+            status = Component.translatable(cfg.mode() == cfg.launchMode()
+                    ? "syncgroups.config.mode.fallback" : "syncgroups.config.mode.deferred");
+        }
         if (status != null) {
-            // centeredText does not wrap; a long "nosupport" line overflowed the
-            // 427px minimum window width. Same treatment as the create error.
-            int sy = 118;
-            for (var line : font.split(status, Math.max(200, width - 40))) {
-                g.centeredText(font, line, width / 2, sy, 0xE0C060);
-                sy += font.lineHeight;
+            int y = Math.max(30, (height - 184) / 2) + 100;
+            for (var line : font.split(status, width - 16)) {
+                g.centeredText(font, line, width / 2, y, error == null ? 0xFFE0C060 : 0xFFFF5555);
+                y += font.lineHeight + 1;
             }
         }
-        g.centeredText(font, Component.translatable("syncgroups.config.hint"), width / 2, height - 46, 0x909090);
     }
 
     @Override
     public void onClose() {
-        if (!SyncGroupsMod.saveConfig()) {
-            status = Component.translatable("syncgroups.config.saveFailed");
-        } else {
-            minecraft.setScreenAndShow(parent);
-        }
+        minecraft.setScreenAndShow(parent);
     }
 }

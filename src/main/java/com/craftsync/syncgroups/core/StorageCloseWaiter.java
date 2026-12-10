@@ -98,7 +98,7 @@ public final class StorageCloseWaiter {
                 return true;
             }
         }
-        LOGGER.warn("Timed out waiting for {} to stop changing — pushing anyway", dir);
+        LOGGER.warn("Timed out waiting for {} to stop changing", dir);
         return false;
     }
 

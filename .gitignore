@@ -2,6 +2,7 @@
 build/
 .gradle/
 .tools/
+.pi/tasks/
 !gradle/wrapper/gradle-wrapper.jar
 
 # ide

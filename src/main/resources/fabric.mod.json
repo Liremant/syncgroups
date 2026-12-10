@@ -16,7 +16,8 @@
     ]
   },
   "mixins": [
-    "syncgroups.mixins.json"
+    "syncgroups.mixins.json",
+    "syncgroups.storage.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=0.20.1",

@@ -1,0 +1,18 @@
+{
+  "required": true,
+  "package": "com.craftsync.syncgroups.mixin.storage",
+  "plugin": "com.craftsync.syncgroups.mixin.storage.StorageMixinPlugin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "BobbyStorageMixin",
+    "MinimapStorageMixin",
+    "WorldMapStorageMixin",
+    "VoxyStorageMixin",
+    "MaLiLibStorageMixin",
+    "LitematicaStorageMixin",
+    "DistantHorizonsStorageMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -26,75 +26,33 @@ caches) is shared across the group as if it were one server (full spec: the
   `_dissolved/`, `paths.json` (path overrides + settings), `diagnostics.log`.
   **The folder lives under `config/`**, not the game dir root; `SyncGroupsMod`
   migrates a legacy `syncgroups/` folder on startup.
-- Two sync modes (`syncMode` in paths.json, editable in Mod Menu).
-  `copy`: pull on join, push on leave. `symlink`: the local per-server folder is
-  replaced by a relative symlink into the group folder, so every grouped server
-  works on literally the same files and there is nothing to push. Symlinks apply
-  to dir-mode roots only; Litematica's per-file roots always stay on copies.
-- **A mode switch is a conversion, not a flag.** `SyncGroupsMod.reconcileSyncMode()`
-  (startup, and after a settings change) and `SyncEngine.convertMode(...)` do the
-  on-disk work; the conversion runs on a background thread because materialising a
-  group back into copies can mean hundreds of MB (Bobby regions, DH databases) and
-  must not stall the loading screen. It is serialised with the join pull via
-  `SyncEngine.fsLock`: one monitor. The conversion takes it per (server, root)
-  and releases it between units, so a join waits for at most one server's copy
-  rather than for the whole conversion; the join pull itself holds it for its own
-  duration, a dissolve holds it for the whole copy-out, and removing a server
-  detaches just that server's links under it (so a connect made during either
-  waits). Dirty-marker recovery and each push's copy take the same monitor. While a session is open the mode is only saved —
-  the conversion waits for the next launch, because the mods have their storage in
-  use. Before converting, pending dirty markers are published
-  (`recoverDirtyMarkers`) so a crashed copy-mode session's newest data is not
-  hidden behind the group copy. Conversion never deletes a source: real+link→link
-  moves the local folder into `_backups/` when both sides have data (there is no
-  "which side wins" picker, so nothing is discarded) unless
-  `DirOps.sameContent` shows it is byte-identical to the group folder, in which
-  case it is left to be replaced by the link; link→copy deletes only the link,
-  then copies sync out.
-- **Only copy mode writes dirty markers.** A marker means "this session may have
-  left local data unpushed", so in symlink mode there is nothing to push and a
-  marker would only mislead a later conversion into publishing a server's copy
-  over the group. A mod with any non-symlinked root (Litematica's per-server
-  json) still gets one. `handleDirtyMarker` decides on the *physical* state
-  (is this path a link?) rather than on the configured mode, so a marker from a
-  crashed copy-mode session is still published after a switch.
-- **`DirOps.overlaps` is the last line of defence against a self-copy.** If a
-  local path is a symlink into the group folder, source and target are the same
-  directory; `copyTree` would `deleteTree(to)` and destroy the source before the
-  walk even starts. `copyTree` now throws on overlapping paths, and `push` skips
-  symlinked entries in copy mode with a warning.
-- `Group.names` remembers the server-list name per key (persisted in groups.json,
-  normalized to a non-null map on load). Needed by name-keyed roots (`{name}`,
-  Distant Horizons) and by crash recovery for servers that are not the current
-  session; a name-keyed root with no remembered name is skipped with a warning
-  instead of guessing a path.
-- `Group.mods` (groups.json, hand-editable) is the per-group mod allowlist: empty
-  means "every installed supported mod" (the historical behaviour, so old files
-  need no migration). `SyncEngine.activeSpecs(group)` filters pull/push/convert/
-  dissolve by it; toggling a mod off only stops syncing it for that group and
-  leaves its data alone. The manage screen's "Моды" button edits it.
-- `Group.aliases` (groups.json, hand-editable) maps alias addresses (normalized)
-  to a canonical server key of the same group: joining an aliased address syncs
-  against the canonical server's storage, so pack makers can pre-wire alt IPs.
-  Aliases to keys not in the group are ignored; `SessionManager.onLogin`
-  resolves the alias before anything else, and everything downstream uses the
-  canonical key.
-  Resolving the key alone is not enough: a mod only knows the address it was
-  given, so `SyncEngine.linkAliasPaths` points the alias address's own folders at
-  the synced data. Where it points depends on the mode — that is the whole
-  contract: **symlink mode links the alias straight to the group folder** (same
-  as every other synced address; no flag applies), **copy mode links it to the
-  canonical server's local folder** unless `aliasRedirect=false` asks for
-  separate folders per address. Prefix roots (Litematica) get one link per
-  existing canonical file under the alias name. A differing alias folder is moved
-  to `_backups/`, never deleted. The idea of redirecting an address to another
-  server's storage comes from ImGRUI/alt-sync (which mixins each mod); this is an
-  independent implementation on our folder layer, no code copied.
-- `DirOps` is symlink-aware and this matters: `deleteTree` must never follow a
-  link into its target, `replaceWithRelativeSymlink` stashes the existing folder
-  and restores it when link creation fails (Windows needs Developer Mode or admin
-  rights), and links are stored as plain relative paths with no `./` prefix so
-  they work on both Linux and Windows and survive moving the game directory.
+- `copy` prepares per-address working copies and publishes them on exit. `symlink`
+  links directory roots into the group. Prefix roots use address-independent
+  snapshots and translate the suffixes back to the current address on pull.
+- `redirect` makes the first `Group.servers` member the storage identity for the
+  whole group. Optional mixins in `mixin/storage/` change only the storage lookup.
+  `RedirectSupport` enables the hooks for the exact verified jar versions.
+  `.redirect.json` records the identity imported into each mod's canonical files.
+  Leaving redirect mode (or changing the first member) publishes those files back
+  to the group before a new working copy is pulled. ImGRUI's Alt Sync inspired
+  the independently implemented hooks.
+- Save the requested mode in `paths.json`. Pin the effective mode for the client run
+  and reconcile on startup before mods can open multiplayer storage. The engine
+  serializes joins, pushes, conversion and group mutations under `fsLock`.
+- Back up differing local data before replacement. Stage copies and links before
+  moving the previous data aside. `DirOps.overlaps` detects filesystem identity
+  and overlapping trees, and `deleteTree` never follows a symlink.
+- `.links.json` records links before creation. Reconcile by verified target,
+  including obsolete paths and disabled mods, before removing a group. Older
+  alias-to-local links can be identified while the alias metadata is available.
+- Only copied roots get dirty markers, after a world has opened. Recover markers
+  before replacing working data and keep markers for disabled or absent mods.
+- `Group.names` and `rawAddresses` store the displayed name and spelling per key.
+  Preserve the canonical member's name when a player joins an alias. The
+  `aliases` map adds join addresses, and each value must be in `servers`.
+- `Group.mods` is a per-group allowlist. In groups.json format 2, missing/null
+  means all supported mods and an empty list means none. A legacy empty list
+  loads as the default. The Mods button edits the selected server's group.
 
 ## Repo rules
 
@@ -179,73 +137,32 @@ caches) is shared across the group as if it were one server (full spec: the
   (prefix mode) + `config/litematica/area_selections_per_world/<address>/`.
 - Bobby: `.bobby/<ip with ':'→'_'>/` — Anvil region files, NOT SQLite. Closes
   synchronously on world leave; no public event → probe-lock fallback.
-- Distant Horizons: `Distant_Horizons_server_data/<server-list-NAME>/`
-  (serverFolderNameMode default NAME_ONLY) — keyed by `{name}`, not address.
-  SQLite per (server, dimension). Has `DhApiWorldUnloadEvent`, but we do not
-  depend on DH.
-- Voxy 0.2.x: `.voxy/saves/<address with ':'→'_'>/<sha256(seed+dimension)>/storage/`
-  (`VoxyClientInstance.getBasePath`, verified in 0.2.5 bytecode and against a
-  live instance). The **container** is address-keyed exactly like Bobby — an
-  earlier note here claimed Voxy was undeliverable by looking only at the inner
-  hash layer, which is the Xaero mistake again. Sync the container content
-  (`dir` root `.voxy/saves` + `{server}`), let the hash subfolders co-exist:
-  the hash is SHA-256 over a `biomeSeed` plus the dimension key, which we never
-  derive, so the folder simply carries whatever Voxy wrote — different worlds
-  don't collide, and the same world re-visited under another address may or may
-  not land on the same hash (we do not rely on either). `storage/` is **RocksDB**
-  (ZSTD), which is not a mergeable-per-server format — copy mode is
-  last-write-wins, so symlink mode is the honest choice for Voxy. RocksDB does
-  hold `storage/LOCK` while open, but probe-lock cannot see it: fcntl locks are
-  per-process (so a lock our own JVM's native lib holds is invisible) and the
-  probe itself discards `tryLock`'s null. So the only guard is the quiescence
-  wait, and it is best-effort: `SyncEngine.push` logs the result and copies
-  anyway when it times out.
-- VoxyExtra-style mods alias several addresses onto one folder by mixing into
-  `Path.resolve`; we get the same effect from symlink mode without touching
-  Voxy internals, so no mixin for it.
-- No public "storage closed" events exist for Bobby/Xaero/Voxy; DH is the only
-  one. `StorageCloseWaiter` probe-lock is best-effort, especially on Linux
-  (SQLite holds no persistent POSIX locks while idle) — keep it honest in
-  comments and logs.
-- **The join pull has three hooks, in order: `ConnectScreen.startConnecting`
-  (primary, via ConnectScreenMixin), `ClientPlayConnectionEvents.INIT` (fallback),
-  then a bounded client-tick retry (3 attempts) if INIT could not resolve the
-  server.**
-  Do NOT rely on `Minecraft.getCurrentServer()` alone: it reads from the
-  connection handler and can be null at INIT, which silently turned the whole
-  join pull into a no-op. `handler.getServerData()` is the better source at INIT.
-  JOIN is too late — Xaero has already initialized its sessions there and keeps
-  serving stale in-memory data over freshly pulled files (verified in production).
-  The hooks fire on different threads (render thread for ConnectScreen, netty
-  for INIT), so SessionManager guards its state with the monitor — but the pull
-  itself runs outside it, or a multi-second pull would block the render thread
-  that reads that state every tick. A second hook for the same key is refused
-  via `pullingFor`, and a connect that never opens a world clears the session.
-- **Push waits for quiescence, but it is not a gate.** Xaero flushes world-map
-  regions *after* our disconnect handler runs and holds no file locks, so a
-  probe-lock check alone passes instantly and copies a half-written snapshot.
-  `StorageCloseWaiter.awaitQuiescent(dir, timeout, stableMs)` polls a
-  path+size+mtime fingerprint until it stops changing. The probe result, not
-  the quiescence result, decides whether the copy happens — a quiescence timeout
-  is logged and the push proceeds. Tune via `pushQuiescenceMs` in paths.json.
-- Disconnect/periodic pushes run on a background thread (never freeze the UI)
-  and a shutdown hook joins the in-flight push for up to 5 s. Caveat: FastQuit
-  can terminate the JVM abruptly — a hard quit right after disconnecting may
-  truncate the final push; the periodic push is the backstop.
+- Distant Horizons 3.4.1 uses an escaped server-list name by default
+  (`NAME_ONLY`). The redirect hook uses the same canonical folder as disk
+  import/export. Server-provided storage keys and save-structure overrides can
+  take precedence over the client-side folder naming.
+- Voxy 0.2.21-beta reads `ServerData.ip` inside `VoxyClientInstance.getBasePath`.
+  Its inner world/dimension folder and RocksDB file set stay under the selected
+  address container. Sync never merges the files of two RocksDB databases.
+- The storage closure probe is best-effort. A lock held by the same process's
+  native library can be invisible to Java, and file quiescence only observes
+  paths, size and modification times.
+- The primary join hook is `ConnectScreen.connect`, after Minecraft tears down
+  the previous world and before it opens the new connection. Fabric play INIT
+  falls back to the listener's `ServerData`. JOIN starts dirty tracking and never
+  changes the storage already open. The disconnect hook runs at return from
+  `Minecraft.disconnect(Screen, boolean, boolean)` so Litematica's world-unload
+  save still sees the old redirect. A failed attempt is cleared once the client
+  leaves the connecting screen without opening a world.
+- Periodic and disconnect pushes run on one background worker. The next join
+  waits for the previous push so recovery and pulls cannot race it. The shutdown
+  hook waits up to 5 seconds for pending pushes.
 
 ## Diagnostics (remote debugging)
 
-- **`syncgroups/diagnostics.log` is the single file to request from a tester.**
-  `Diag` mirrors everything to the normal log and appends to this file (rotated
-  to `diagnostics.prev.log` past 4 MB). It never throws — a broken diagnostics
-  file must not break syncing.
-- Logged at every decision point: game dir and env, resolved config values, each
-  mod's installed state and roots, loaded groups with their server keys, the raw
-  address and normalized key on connect, which group matched, per-root paths with
-  file counts/bytes before and after each copy, quiescence/lock results, and
-  bounded directory trees (`Diag.tree`) of the pulled and pushed data.
-- When sync silently does nothing, read the log top-down: `JOIN:` tells whether
-  the server matched a group, `PULL`/`PUSH` lines tell whether paths resolved.
+- Request `config/syncgroups/diagnostics.log`. It records group matching,
+  effective mode, storage identity, file operations, backups and recovery.
+  It rotates at 4 MB. A diagnostics write failure cannot block syncing.
 - `paths.json` carries a `configVersion`; bump `PathsConfig.CONFIG_VERSION`
   when built-in defaults change (the old file is preserved as
   `paths.v<its version>.bak`, or `paths.v1.bak` for a file that predates the

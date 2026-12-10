@@ -6,103 +6,88 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
-import java.util.Map;
-import java.util.Set;
-import java.util.TreeMap;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
-/** Small recursive file ops used by the sync engine. */
+/** File operations that never follow a link when removing or replacing it. */
 public final class DirOps {
-
     private DirOps() {
     }
 
-    public static boolean existsAndNonEmpty(Path dir) {
-        if (!Files.isDirectory(dir)) {
+    public static boolean exists(Path path) {
+        return Files.exists(path, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    static boolean existsAndNonEmpty(Path dir) throws IOException {
+        if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) {
             return false;
         }
-        try (Stream<Path> s = Files.list(dir)) {
-            return s.findAny().isPresent();
-        } catch (IOException e) {
-            return false;
+        try (Stream<Path> entries = Files.list(dir)) {
+            return entries.findAny().isPresent();
         }
     }
 
     public static void copyTree(Path from, Path to) throws IOException {
-        // Last line of defence against a self-copy. Without this, a local path that
-        // is a symlink into the group folder makes source and target the same
-        // directory, and the deleteTree(to) below would destroy the source before
-        // the walk even starts — silent, total loss of that mod's data.
         if (overlaps(from, to)) {
-            throw new IOException("refusing to copy " + from + " onto itself (" + to + ")");
+            throw new IOException("Refusing to copy overlapping paths: " + from + " and " + to);
+        }
+        if (Files.isSymbolicLink(from)) {
+            throw new IOException("Refusing to copy a symlink: " + from);
         }
         if (Files.isRegularFile(from)) {
-            // Single-file copy (e.g. Litematica's litematica_<server>.json) —
-            // 'to' IS the file, not a directory to put it into.
             Files.createDirectories(to.getParent());
             Files.copy(from, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
             return;
         }
-        if (Files.exists(to)) {
-            // Overwrite semantics: the target may exist as a file while we
-            // copy a directory (or vice versa) — remove it either way.
-            deleteTree(to);
+        if (!Files.isDirectory(from)) {
+            throw new IOException("Expected a file or directory: " + from);
         }
-        Files.createDirectories(to);
-        try (Stream<Path> s = Files.walk(from)) {
-            for (Path src : (Iterable<Path>) s::iterator) {
-                Path dst = to.resolve(from.relativize(src).toString());
-                if (Files.isSymbolicLink(src)) {
-                    // Files.walk does not descend a link, but isDirectory would report
-                    // the target as a directory and create an EMPTY folder here — the
-                    // mod then finds a blank profile where its data was. Better to
-                    // refuse loudly than to sync nothing silently.
-                    throw new IOException("refusing to copy through a symlink: " + src);
-                }
-                if (Files.isDirectory(src)) {
-                    Files.createDirectories(dst);
+        deleteTree(to);
+        try (Stream<Path> entries = Files.walk(from)) {
+            for (Path source : entries.toList()) {
+                Path dest = to.resolve(from.relativize(source));
+                if (Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS)) {
+                    Files.createDirectories(dest);
+                } else if (Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
+                    Files.copy(source, dest, StandardCopyOption.COPY_ATTRIBUTES);
                 } else {
-                    Files.createDirectories(dst.getParent());
-                    Files.copy(src, dst, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
+                    throw new IOException("Refusing to copy a link or special file: " + source);
                 }
             }
         }
     }
 
-    /**
-     * Removes a file, a directory tree, or a symlink.
-     * A symlink is deleted as a link only — never followed into its target,
-     * which is critical in symlink mode where a local path points at the
-     * group's shared folder.
-     */
-    public static void deleteTree(Path dir) throws IOException {
-        if (dir == null || !Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+    public static void deleteTree(Path path) throws IOException {
+        if (path == null || !exists(path)) {
             return;
         }
-        if (Files.isSymbolicLink(dir)) {
-            Files.delete(dir);
-            return;
-        }
-        try (Stream<Path> s = Files.walk(dir)) {
-            s.sorted(Comparator.reverseOrder()).forEach(p -> {
-                try {
-                    Files.delete(p);
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            });
+        try (Stream<Path> entries = Files.walk(path)) {
+            for (Path entry : entries.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(entry);
+            }
         }
     }
 
     public static void moveTree(Path from, Path to) throws IOException {
+        if (exists(to) || overlaps(from, to)) {
+            throw new IOException("Refusing to move " + from + " onto " + to);
+        }
         Files.createDirectories(to.getParent());
         try {
             Files.move(from, to);
         } catch (IOException e) {
-            // Cross-filesystem or locked files: fall back to copy+delete.
-            copyTree(from, to);
-            deleteTree(from);
+            // A backup may be on another volume. Stage the copy before removing the source.
+            if (Files.isSymbolicLink(from) || exists(to)) {
+                throw e;
+            }
+            Path work = scratch(to);
+            try {
+                Path copy = work.resolve("data");
+                copyTree(from, copy);
+                Files.move(copy, to);
+                deleteTree(from);
+            } finally {
+                deleteTree(work);
+            }
         }
     }
 
@@ -110,222 +95,209 @@ public final class DirOps {
         if (!Files.exists(dir)) {
             return 0;
         }
-        try (Stream<Path> s = Files.walk(dir)) {
-            return s.filter(Files::isRegularFile).mapToLong(p -> {
-                try {
-                    return Files.size(p);
-                } catch (IOException e) {
-                    return 0;
+        try (Stream<Path> entries = Files.walk(dir)) {
+            long size = 0;
+            for (Path path : entries.toList()) {
+                if (Files.isRegularFile(path)) {
+                    size += Files.size(path);
                 }
-            }).sum();
+            }
+            return size;
         }
     }
 
-    /**
-     * Directories that are never part of a mod's data and can be large enough to
-     * make a walk expensive. Skipping them keeps the comparison from reading a
-     * version-control or IDE tree that happens to sit inside the game dir.
-     */
-    private static final Set<String> SKIPPED_DIRS = Set.of(".git", ".gradle", "build", "node_modules", ".idea");
-
-    /**
-     * Files up to this size are compared by content, not just metadata. Small
-     * files (waypoints, configs) are cheap to hash and are exactly where "same
-     * size, same timestamp, different content" would otherwise go unnoticed.
-     * Larger files (region data) rely on size plus a nanosecond timestamp.
-     */
-    private static final long HASH_LIMIT = 256 * 1024;
-
-    /**
-     * Conservative content comparison of two directory trees: same set of
-     * relative paths (excluding {@link #SKIPPED_DIRS}), and for every file the
-     * same size and modification time — plus the same content when the file is
-     * small enough to hash.
-     *
-     * Used to tell a redundant copy of the group folder from a folder holding
-     * something the group does not, so flipping the sync mode back and forth does
-     * not pile up {@code _backups} of identical data, and so a second adoption of
-     * the same data does not copy a whole map for nothing.
-     *
-     * Any doubt (unreadable file, a link anywhere in the tree) returns false —
-     * the caller then keeps the folder, which is always the safe direction.
-     */
+    /** A false match would discard a backup. Compare bytes, including large region files. */
     public static boolean sameContent(Path a, Path b) {
-        if (Files.isSymbolicLink(a) || Files.isSymbolicLink(b)
-                || !Files.isDirectory(a) || !Files.isDirectory(b)) {
-            return false;
-        }
         try {
-            return fingerprint(a).equals(fingerprint(b));
+            if (Files.isRegularFile(a, LinkOption.NOFOLLOW_LINKS)
+                    && Files.isRegularFile(b, LinkOption.NOFOLLOW_LINKS)) {
+                return Files.size(a) == Files.size(b)
+                        && Files.getLastModifiedTime(a).equals(Files.getLastModifiedTime(b))
+                        && Files.mismatch(a, b) == -1;
+            }
+            if (Files.isDirectory(a, LinkOption.NOFOLLOW_LINKS)
+                    && Files.isDirectory(b, LinkOption.NOFOLLOW_LINKS)) {
+                try (Stream<Path> left = Files.list(a); Stream<Path> right = Files.list(b)) {
+                    var files = left.toList();
+                    return files.size() == right.count() && files.stream()
+                            .allMatch(path -> sameContent(path, b.resolve(path.getFileName())));
+                }
+            }
         } catch (IOException | java.io.UncheckedIOException e) {
             return false;
         }
+        return false;
     }
 
-    /** Relative path -> "dir", "link:<target>" or "<size>:<mtime>[:<hash>]" for a whole tree. */
-    private static Map<String, String> fingerprint(Path root) throws IOException {
-        Map<String, String> out = new TreeMap<>();
-        try (Stream<Path> s = Files.walk(root)) {
-            for (Path p : (Iterable<Path>) s::iterator) {
-                if (p.equals(root)) {
-                    continue;
-                }
-                String name = p.getFileName().toString();
-                if (Files.isDirectory(p) && !Files.isSymbolicLink(p) && SKIPPED_DIRS.contains(name)) {
-                    continue;
-                }
-                String rel = root.relativize(p).toString();
-                if (Files.isSymbolicLink(p)) {
-                    out.put(rel, "link:" + Files.readSymbolicLink(p));
-                } else if (Files.isDirectory(p)) {
-                    out.put(rel, "dir");
-                } else {
-                    long size = Files.size(p);
-                    // Nanoseconds, not millis: two files written in the same
-                    // millisecond used to compare equal, which made different
-                    // folders look identical and cost the backup that protects them.
-                    long mtime = Files.getLastModifiedTime(p).to(TimeUnit.NANOSECONDS);
-                    String hash = size <= HASH_LIMIT ? ":" + sha256(p) : "";
-                    out.put(rel, size + ":" + mtime + hash);
-                }
-            }
+    static Path scratch(Path target) throws IOException {
+        Files.createDirectories(target.getParent());
+        return Files.createTempDirectory(target.getParent(), ".syncgroups-");
+    }
+
+    /** Install prepared data. If installation fails, return the old entry to its path. */
+    static void install(Path prepared, Path target, Path backup) throws IOException {
+        if (overlaps(prepared, target)) {
+            throw new IOException("Refusing to replace overlapping paths: " + prepared + " and " + target);
         }
-        return out;
+        installPrepared(prepared, target, backup);
     }
 
-    private static String sha256(Path file) throws IOException {
+    private static void installPrepared(Path prepared, Path target, Path backup) throws IOException {
+        if (backup != null && overlaps(target, backup)) {
+            throw new IOException("Backup overlaps storage: " + backup + " and " + target);
+        }
+        Path displaced = null;
+        Path work = null;
         try {
-            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
-            byte[] buf = new byte[8192];
-            try (var in = Files.newInputStream(file)) {
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    md.update(buf, 0, n);
+            if (exists(target)) {
+                work = backup == null ? scratch(target) : null;
+                Path old = backup == null ? work.resolve("previous") : backup;
+                moveTree(target, old);
+                displaced = old;
+            }
+            Files.move(prepared, target);
+        } catch (IOException | RuntimeException failure) {
+            if (displaced != null) {
+                try {
+                    moveTree(displaced, target);
+                } catch (IOException rollback) {
+                    failure.addSuppressed(rollback);
+                    Diag.error("REPLACE: previous data kept at " + displaced, rollback);
+                    work = null; // Do not clean up the only copy.
                 }
             }
-            StringBuilder sb = new StringBuilder(64);
-            for (byte b : md.digest()) {
-                sb.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+            throw failure;
+        } finally {
+            if (work != null) {
+                deleteTree(work);
             }
-            return sb.toString();
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IOException("SHA-256 unavailable", e);
         }
     }
 
-    // ------------------------------------------------------------- symlinks
-
-    public static boolean isSymlink(Path p) {
-        return p != null && Files.isSymbolicLink(p);
+    public static boolean isSymlink(Path path) {
+        return path != null && Files.isSymbolicLink(path);
     }
 
-    /**
-     * Replaces {@code link} with a symlink pointing at {@code target}, using a
-     * path relative to the link's own directory (plain names, no leading "./").
-     * Relative links survive moving the game directory, and work on both Linux
-     * and Windows — on Windows, though, creating one needs Developer Mode or
-     * administrator rights, hence the explicit message on failure.
-     *
-     * The existing content is moved aside first and restored if the link cannot
-     * be created, so a failed attempt never leaves the mod without its folder.
-     */
     public static void replaceWithRelativeSymlink(Path link, Path target) throws IOException {
+        replaceWithRelativeSymlink(link, target, null);
+    }
+
+    static void replaceWithRelativeSymlink(Path link, Path target, Path backup) throws IOException {
+        if (linksTo(link, target)) {
+            return;
+        }
+        if (overlaps(link, target) || (exists(link) && !Files.isDirectory(link, LinkOption.NOFOLLOW_LINKS))
+                || !Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Refusing unsafe link: " + link + " -> " + target);
+        }
         Files.createDirectories(link.getParent());
-        Path stash = null;
-        if (Files.exists(link, LinkOption.NOFOLLOW_LINKS)) {
-            stash = link.resolveSibling(link.getFileName() + ".syncgroups-old");
-            deleteTree(stash);
-            moveTree(link, stash);
-        }
-        Path relative = link.getParent().relativize(target);
+        // Stage in the final parent so Windows recognizes the relative target as a directory.
+        Path staged = Files.createTempFile(link.getParent(), ".syncgroups-link-", ".tmp");
         try {
-            Files.createSymbolicLink(link, relative);
-        } catch (UnsupportedOperationException | IOException e) {
-            if (stash != null) {
-                moveTree(stash, link); // put the data back exactly as it was
-            }
-            throw new IOException("Could not create symlink " + link + " -> " + relative
-                    + " (on Windows this needs Developer Mode or administrator rights)", e);
-        }
-        if (stash != null) {
-            deleteTree(stash);
+            Files.delete(staged);
+            Path relative = link.getParent().toRealPath().relativize(target.toRealPath());
+            Files.createSymbolicLink(staged, relative);
+            installPrepared(staged, link, backup);
+        } catch (UnsupportedOperationException | IllegalArgumentException e) {
+            throw new IOException("Could not create symlink " + link + " -> " + target, e);
+        } finally {
+            Files.deleteIfExists(staged);
         }
     }
 
-    /**
-     * Checks that this system can actually create symlinks, by making one in a
-     * throwaway directory. Windows refuses without Developer Mode or admin
-     * rights, and finding that out at startup beats discovering it mid-join.
-     */
+    /** Materialize only a link whose destination we recognize, staging before touching it. */
+    static void detach(Path link, Path target, boolean directory) throws IOException {
+        if (!linksTo(link, target)) {
+            return;
+        }
+        Path work = scratch(link);
+        try {
+            Path copy = work.resolve("data");
+            if (Files.exists(target)) {
+                Path source = target.toRealPath();
+                if (directory ? !Files.isDirectory(source) : !Files.isRegularFile(source)) {
+                    throw new IOException("Unexpected link target: " + target);
+                }
+                if (overlaps(source, work)) {
+                    throw new IOException("Refusing to detach overlapping paths: " + link + " and " + source);
+                }
+                copyTree(source, copy);
+            } else if (!Files.notExists(target)) {
+                throw new IOException("Cannot read link target: " + target);
+            } else if (directory) {
+                Files.createDirectory(copy);
+            } else {
+                Files.delete(link); // An already-dangling legacy file link contains no data.
+                return;
+            }
+            // copy and link resolve to different trees even though link and target don't.
+            install(copy, link, null);
+        } finally {
+            deleteTree(work);
+        }
+    }
+
     public static String probeSymlinkSupport(Path scratchDir) {
         try {
             Files.createDirectories(scratchDir);
-            Path target = scratchDir.resolve("probe-target");
-            Path link = scratchDir.resolve("probe-link");
-            Files.writeString(target, "x");
-            deleteTree(link);
-            Files.createSymbolicLink(link, link.getParent().relativize(target));
-            boolean ok = Files.isSymbolicLink(link) && Files.exists(link);
-            deleteTree(link);
-            Files.deleteIfExists(target);
-            return ok ? null : "symlink created but not reported as a link";
+            Path work = Files.createTempDirectory(scratchDir, "link-");
+            try {
+                Path target = Files.createDirectory(work.resolve("target"));
+                Path link = Files.createSymbolicLink(work.resolve("link"), target.getFileName());
+                return Files.isSameFile(link, target) ? null : "link does not resolve to its target";
+            } finally {
+                deleteTree(work);
+            }
         } catch (UnsupportedOperationException | IOException e) {
-            return e.getClass().getSimpleName() + ": " + e.getMessage();
+            return e.toString();
         }
     }
 
-    /** True when {@code link} is already a symlink pointing at {@code target}. */
     public static boolean linksTo(Path link, Path target) {
-        if (!Files.isSymbolicLink(link)) {
+        if (!isSymlink(link)) {
             return false;
         }
         try {
             Path stored = Files.readSymbolicLink(link);
-            Path resolved = link.getParent().resolve(stored).normalize();
-            return resolved.equals(target.normalize());
+            Path destination = link.getParent().toRealPath().resolve(stored).normalize();
+            Path expected = target.toAbsolutePath().normalize();
+            // Compare the actual link destination, not the end of a chain of other links.
+            return destination.equals(expected)
+                    || destination.equals(resolved(expected.getParent()).resolve(expected.getFileName()));
         } catch (IOException e) {
             return false;
         }
     }
 
-    // ------------------------------------------------------------- locations
-
-    /** True when both paths name the same existing file/directory, or the same string. */
     public static boolean sameLocation(Path a, Path b) {
         if (a == null || b == null) {
             return false;
         }
-        Path na = a.toAbsolutePath().normalize();
-        Path nb = b.toAbsolutePath().normalize();
-        if (na.equals(nb)) {
+        if (a.toAbsolutePath().normalize().equals(b.toAbsolutePath().normalize())) {
             return true;
         }
         try {
-            // Catches the case where the paths differ as strings but one is a link
-            // to the other (the normal state in symlink mode).
-            return Files.exists(na) && Files.exists(nb) && Files.isSameFile(na, nb);
+            return Files.isSameFile(a, b);
         } catch (IOException e) {
             return false;
         }
     }
 
-    /**
-     * True when copying {@code from} to {@code to} would read and write the same
-     * tree: either the same location, or one nested inside the other. Used to
-     * refuse copies that would delete their own source.
-     */
-    public static boolean overlaps(Path from, Path to) {
-        if (sameLocation(from, to)) {
+    public static boolean overlaps(Path a, Path b) {
+        if (sameLocation(a, b)) {
             return true;
         }
-        Path na = from.toAbsolutePath().normalize();
-        Path nb = to.toAbsolutePath().normalize();
-        return na.startsWith(nb) || nb.startsWith(na);
+        Path left = resolved(a.toAbsolutePath().normalize());
+        Path right = resolved(b.toAbsolutePath().normalize());
+        return left.startsWith(right) || right.startsWith(left);
     }
 
-    public static final class UncheckedIOException extends RuntimeException {
-        public UncheckedIOException(IOException cause) {
-            super(cause);
+    private static Path resolved(Path path) {
+        try {
+            return path.toRealPath();
+        } catch (IOException e) {
+            Path parent = path.getParent();
+            return parent == null ? path : resolved(parent).resolve(path.getFileName());
         }
     }
 }

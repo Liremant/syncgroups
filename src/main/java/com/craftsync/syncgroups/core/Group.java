@@ -24,34 +24,54 @@ public class Group {
      * files simply load with an empty map.
      */
     public Map<String, String> names = new LinkedHashMap<>();
+    /** Original spelling when the mod's storage path is case-sensitive. */
+    public Map<String, String> rawAddresses = new LinkedHashMap<>();
     /**
-     * Hand-editable address aliases: alias address (normalized) -> canonical
-     * server key. Joining an aliased address syncs against the canonical
-     * server's storage, so pack makers can pre-wire alt IPs without the player
-     * adding anything. Additive field: older groups.json loads with an empty map.
+     * Additional login addresses marked as members of this group. Each target
+     * must be an address in {@link #servers}.
      */
     public Map<String, String> aliases = new LinkedHashMap<>();
-    /**
-     * Mods this group syncs. Empty = every installed supported mod (the historical
-     * behaviour), so older groups.json files need no migration. Hand-editable.
-     */
-    public List<String> mods = new ArrayList<>();
+    /** Null means all supported mods. An empty list means none in format 2. */
+    public List<String> mods;
     public long createdAt;
 
     public boolean contains(String serverKey) {
         return servers.contains(serverKey);
     }
 
-    /** True when this group syncs the given mod (empty list = all). */
     public boolean syncsMod(String modId) {
-        return mods == null || mods.isEmpty() || mods.contains(modId);
+        return mods == null || mods.contains(modId);
     }
 
-    /** The canonical server key this alias resolves to, or null when not an alias. */
+    public boolean accepts(String key) {
+        return contains(key) || canonicalOf(key) != null;
+    }
+
     public String canonicalOf(String aliasKey) {
-        String canonical = aliases.get(aliasKey);
-        // The alias must map to a server actually in the group.
-        return canonical != null && servers.contains(canonical) ? canonical : null;
+        String member = aliases.get(aliasKey);
+        return member != null && !contains(aliasKey) && contains(member) ? member : null;
+    }
+
+    public List<String> addresses() {
+        List<String> addresses = new ArrayList<>(servers);
+        for (String alias : aliases.keySet()) {
+            if (canonicalOf(alias) != null) {
+                addresses.add(alias);
+            }
+        }
+        return addresses;
+    }
+
+    String addressOf(String key) {
+        return rawAddresses.getOrDefault(key, key);
+    }
+
+    boolean rememberAddress(String key, String address) {
+        if (address == null || address.equals(addressOf(key)) || !key.equals(ServerKey.normalize(address))) {
+            return false;
+        }
+        rawAddresses.put(key, address);
+        return true;
     }
 
     /** Remembered server-list name for a key, or null when never seen. */
@@ -88,8 +108,9 @@ public class Group {
         c.color = color;
         c.servers = new ArrayList<>(servers);
         c.names = new LinkedHashMap<>(names);
+        c.rawAddresses = new LinkedHashMap<>(rawAddresses);
         c.aliases = new LinkedHashMap<>(aliases);
-        c.mods = new ArrayList<>(mods);
+        c.mods = mods == null ? null : new ArrayList<>(mods);
         c.createdAt = createdAt;
         return c;
     }

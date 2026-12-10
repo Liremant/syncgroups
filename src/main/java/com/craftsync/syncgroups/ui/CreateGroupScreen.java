@@ -121,7 +121,7 @@ public class CreateGroupScreen extends Screen {
                     // would put the same server in the group twice and dissolve the whole
                     // group on the first Remove.
                     if (!names.containsKey(key)) {
-                        keys.add(key);
+                        keys.add(server.ip);
                         names.put(key, server.name);
                     }
                 }
