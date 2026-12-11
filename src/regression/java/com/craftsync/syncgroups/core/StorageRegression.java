@@ -15,6 +15,7 @@ public final class StorageRegression {
         Path temp = Files.createTempDirectory("syncgroups-test-");
         try {
             exercise(temp);
+            exerciseEdit(temp.resolve("edit"));
             System.out.println("Storage regressions passed");
         } finally {
             DirOps.deleteTree(temp);
@@ -85,11 +86,11 @@ public final class StorageRegression {
         check(session.onLogin(aliasConnection, "alias.test", "Alias"), "A copy session can crash before publishing");
         session.onWorldJoined("alias.test");
         write(alias.resolve("data"), "unpublished");
-        engine.changeMods(group.id, List.of("litematica"), store);
+        editMods(engine, store, group.id, List.of("litematica"));
         check(engine.recoverDirtyMarkers(store.byId(group.id).orElseThrow()), "An opted-out mod does not block recovery");
         check(markers(root) == 1 && Files.readString(shared.resolve("data")).equals("copy update"),
                 "A disabled mod's marker survives without publishing its data");
-        engine.changeMods(group.id, null, store);
+        editMods(engine, store, group.id, null);
         write(alias.resolve("data"), "copy update");
         session.onDisconnect();
         session.awaitPendingPush(5000);
@@ -100,11 +101,11 @@ public final class StorageRegression {
         check(DirOps.linksTo(alias, shared) && markers(root) == 1, "Only the prefix root is copied in symlink mode");
         session.onDisconnect();
         session.awaitPendingPush(5000);
-        engine.changeMods(group.id, List.of(), store);
+        editMods(engine, store, group.id, List.of());
         check(!Files.isSymbolicLink(alias) && Files.readString(alias.resolve("data")).equals("copy update"),
                 "Selecting no mods materializes managed links");
         check(new GroupsStore(groupsFile).byId(group.id).orElseThrow().mods.isEmpty(), "No mods survives reload");
-        engine.changeMods(group.id, null, store);
+        editMods(engine, store, group.id, null);
         check(session.onLogin(aliasConnection, "alias.test", "Alias"), "Alias can rejoin after enabling mods");
         session.onDisconnect();
         check(DirOps.linksTo(alias, shared), "Symlink recreated for enabled mod");
@@ -164,6 +165,122 @@ public final class StorageRegression {
             throw new AssertionError("A different path to the same file can never be a copy destination");
         } catch (IOException expected) {
             check(Files.readString(sameData).equals("redirect update"), "The source survived the identity check");
+        }
+    }
+
+    private static void exerciseEdit(Path game) throws Exception {
+        Path root = game.resolve("config/syncgroups");
+        Path groupsFile = root.resolve("groups.json");
+        write(groupsFile, """
+                {"format":2,"groups":[
+                  {"id":"existing","tag":"Old name","createdAt":42,"servers":["one.test","two.test"],
+                   "names":{"one.test":"First","two.test":"Second"},"aliases":{"alt.test":"one.test"},"mods":["bobby"]},
+                  {"id":"other","tag":"Other","servers":["taken.test"],"aliases":{"taken-alias.test":"taken.test"}}
+                ]}
+                """);
+        var store = new GroupsStore(groupsFile);
+        var config = new PathsConfig();
+        config.mods.put("bobby", new ModSyncSpec("bobby", "files", "none",
+                new ModSyncSpec.Root(".bobby", "dir", "{server}")));
+        config.mods.put("litematica", new ModSyncSpec("litematica", "files", "none",
+                new ModSyncSpec.Root("config/litematica", "prefix", "litematica_{server}")));
+        var engine = new SyncEngine(game, root, config, id -> true, id -> true);
+        var session = new SessionManager(engine, store, config);
+        Group group = store.byId("existing").orElseThrow();
+        Path shared = root.resolve("existing/bobby/_bobby");
+        Path first = game.resolve(".bobby/one.test");
+        Path alias = game.resolve(".bobby/alt.test");
+        Path added = game.resolve(".bobby/Third.test");
+        write(shared.resolve("data"), "shared");
+        write(added.resolve("data"), "local");
+        Path oldProfile = root.resolve("existing/litematica/config_litematica/litematica_one.test.json");
+        write(oldProfile, "legacy group profile");
+
+        config.startIn(SyncMode.SYMLINK);
+        check(session.onLogin(new Object(), "alt.test", "Alt"), "Alias joins before editing");
+        session.onDisconnect();
+        check(DirOps.linksTo(alias, shared), "Initial alias uses its managed link");
+
+        Group draft = group.copyOf();
+        draft.servers = List.of("taken.test", "two.test");
+        expectRejected(engine, store, draft, groupsFile);
+        draft.servers = List.of("taken-alias.test", "two.test");
+        expectRejected(engine, store, draft, groupsFile);
+        draft.servers = List.of("two.test", "TWO.test");
+        expectRejected(engine, store, draft, groupsFile);
+        draft.servers = List.of();
+        expectRejected(engine, store, draft, groupsFile);
+        check(DirOps.linksTo(alias, shared), "Invalid edits do not touch managed links");
+
+        draft.servers = List.of("third.test", "two.test", "one.test");
+        draft.rememberAddress("third.test", "Third.test");
+        draft.rememberName("third.test", "Third server");
+        draft.tag = "Renamed";
+        draft.color = "#123456";
+        draft.mods = List.of("bobby", "litematica");
+        engine.editGroup(draft, store);
+        Group saved = new GroupsStore(groupsFile).byId("existing").orElseThrow();
+        check(saved.servers.equals(List.of("one.test", "two.test", "third.test")), "Retained servers keep their order");
+        check(saved.createdAt == 42 && saved.tag.equals("Renamed") && saved.colorInt() == 0xFF123456,
+                "All group details save under the original identity");
+        check(saved.syncsMod("litematica") && saved.nameOf("third.test").equals("Third server"), "An existing group accepts a new mod and a server");
+        check(Files.readString(added.resolve("data")).equals("local"), "Editing never replaces the added server's files");
+
+        draft = saved.copyOf();
+        draft.servers = List.of("third.test");
+        engine.editGroup(draft, store);
+        saved = new GroupsStore(groupsFile).byId("existing").orElseThrow();
+        check(saved.servers.equals(List.of("third.test")) && saved.aliases.isEmpty(), "Removing the alias target keeps the group and removes its alias");
+        check(!Files.isSymbolicLink(alias) && Files.readString(alias.resolve("data")).equals("shared"), "Removed aliases get independent storage");
+        check(saved.addressOf("third.test").equals("Third.test"), "Raw address is preserved across reload");
+
+        config.startIn(SyncMode.COPY);
+        var reloaded = new GroupsStore(groupsFile);
+        session = new SessionManager(engine, reloaded, config);
+        check(session.onLogin(new Object(), "Third.test", "Third server"), "New member and enabled mod are prepared on join");
+        session.onWorldJoined("Third.test");
+        Path profile = game.resolve("config/litematica/litematica_Third.test.json");
+        check(Files.readString(profile).equals("legacy group profile"), "Legacy profiles still load after the first member was removed and the file reloaded");
+        check(Files.readString(added.resolve("data")).equals("shared"), "New member uses the existing snapshot");
+        try (var backups = Files.walk(root.resolve("existing/_backups"))) {
+            check(backups.filter(Files::isRegularFile).anyMatch(p -> {
+                try {
+                    return Files.readString(p).equals("local");
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }), "The new member's old data was backed up on join");
+        }
+        write(added.resolve("data"), "last write");
+        session.onDisconnect();
+        var disabled = reloaded.byId("existing").orElseThrow().copyOf();
+        disabled.mods = List.of();
+        var finished = new java.util.concurrent.CompletableFuture<Void>();
+        session.afterPendingPushes(() -> {
+            try {
+                engine.editGroup(disabled, reloaded);
+                finished.complete(null);
+            } catch (Exception e) {
+                finished.completeExceptionally(e);
+            }
+        });
+        finished.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        check(Files.readString(shared.resolve("data")).equals("last write"), "A queued edit waits for the disconnect push");
+    }
+
+    private static void editMods(SyncEngine engine, GroupsStore store, String id, List<String> mods) throws IOException {
+        Group draft = store.byId(id).orElseThrow().copyOf();
+        draft.mods = mods;
+        engine.editGroup(draft, store);
+    }
+
+    private static void expectRejected(SyncEngine engine, GroupsStore store, Group draft, Path groupsFile) throws IOException {
+        String before = Files.readString(groupsFile);
+        try {
+            engine.editGroup(draft, store);
+            throw new AssertionError("Invalid group edit was accepted");
+        } catch (IOException expected) {
+            check(Files.readString(groupsFile).equals(before), "Invalid edit leaves metadata unchanged");
         }
     }
 

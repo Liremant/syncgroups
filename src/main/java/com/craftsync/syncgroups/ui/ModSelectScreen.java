@@ -15,22 +15,19 @@ import net.minecraft.client.gui.narration.NarratableEntry;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-import java.io.IOException;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
 public class ModSelectScreen extends Screen {
     private static final int TOP = 32;
-    private static final int FOOTER = 74;
+    private static final int FOOTER = 60;
     private final Screen parent;
     private final Group group;
     private final List<ModSyncSpec> specs;
     private final Set<String> original;
     private final Set<String> selected;
     private boolean defaults;
-    private boolean saving;
-    private Component error;
     private ModList list;
     private Button defaultsButton;
 
@@ -51,53 +48,22 @@ public class ModSelectScreen extends Screen {
         int x = (width - w) / 2;
         if (!specs.isEmpty()) {
             double scroll = list == null ? 0 : list.scrollAmount();
-            list = addRenderableWidget(new ModList(w, height - TOP - FOOTER));
+            list = addRenderableWidget(new ModList(w, Math.max(1, height - TOP - FOOTER)));
             list.setScrollAmount(scroll);
         }
         defaultsButton = addRenderableWidget(Button.builder(Component.translatable("syncgroups.mods.defaults"), button -> {
             selected.clear();
             specs.forEach(spec -> selected.add(spec.modId));
             defaults = true;
-            error = null;
             rebuildWidgets();
         }).bounds(x, height - 52, w, 20).build());
-        defaultsButton.active = !saving && !defaults;
-        Button cancel = addRenderableWidget(Button.builder(Component.translatable("gui.cancel"), button -> onClose())
+        defaultsButton.active = !defaults;
+        addRenderableWidget(Button.builder(Component.translatable("gui.cancel"), button -> onClose())
                 .bounds(x, height - 28, half, 20).build());
-        Button done = addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> save())
-                .bounds(x + half + 4, height - 28, half, 20).build());
-        cancel.active = !saving;
-        done.active = !saving;
-    }
-
-    private void save() {
-        boolean unchanged = defaults ? group.mods == null : group.mods != null && selected.equals(original);
-        if (unchanged) {
+        addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> {
+            group.mods = defaults ? null : List.copyOf(selected);
             onClose();
-            return;
-        }
-        List<String> mods = defaults ? null : List.copyOf(selected);
-        saving = true;
-        error = null;
-        rebuildWidgets();
-        Thread.ofPlatform().daemon().name("syncgroups-mod-selection").start(() -> {
-            try {
-                SyncGroupsMod.engine().changeMods(group.id, mods, SyncGroupsMod.store());
-                minecraft.execute(() -> {
-                    saving = false;
-                    SyncGroupsMod.toast(Component.translatable("syncgroups.toast.title"),
-                            Component.translatable("syncgroups.toast.mods", group.tag));
-                    minecraft.setScreenAndShow(parent);
-                });
-            } catch (IOException | RuntimeException e) {
-                SyncGroupsMod.LOGGER.error("Could not save mod selection for {}", group.id, e);
-                minecraft.execute(() -> {
-                    saving = false;
-                    error = Component.translatable("syncgroups.mods.saveFailed", String.valueOf(e.getMessage()));
-                    rebuildWidgets();
-                });
-            }
-        });
+        }).bounds(x + half + 4, height - 28, w - half - 4, 20).build());
     }
 
     @Override
@@ -107,18 +73,11 @@ public class ModSelectScreen extends Screen {
         if (specs.isEmpty()) {
             g.centeredText(font, Component.translatable("syncgroups.mods.empty"), width / 2, 55, 0xFFAAAAAA);
         }
-        Component status = saving ? Component.translatable("syncgroups.mods.saving") : error;
-        if (status != null) {
-            g.centeredText(font, SyncGroupsScreen.clip(font, status.getString(), width - 16),
-                    width / 2, height - 66, saving ? 0xFFE0C060 : 0xFFFF5555);
-        }
     }
 
     @Override
     public void onClose() {
-        if (!saving) {
-            minecraft.setScreenAndShow(parent);
-        }
+        minecraft.setScreenAndShow(parent);
     }
 
     private final class ModList extends ContainerObjectSelectionList<ModEntry> {
@@ -151,15 +110,12 @@ public class ModSelectScreen extends Screen {
                             selected.remove(id);
                         }
                         defaults = group.mods == null && selected.equals(original);
-                        error = null;
-                        // Do not rebuild the list here: toggling should retain focus and scroll.
                         defaultsButton.active = !defaults;
                     });
             if (SyncGroupsMod.config().activeMode() == SyncMode.REDIRECT && !SyncGroupsMod.engine().redirectAvailable(id)) {
                 builder.tooltip(Tooltip.create(Component.translatable("syncgroups.mods.redirectUnavailable")));
             }
             box = builder.build();
-            box.active = !saving;
         }
 
         @Override

@@ -18,14 +18,14 @@ public class RenameGroupScreen extends Screen {
     private static final int MAX_LEN = 16;
 
     private final Screen parent;
-    private final String currentTag;
+    private String tag;
     private final Consumer<String> onDone;
     private EditBox tagBox;
 
     public RenameGroupScreen(Screen parent, String currentTag, Consumer<String> onDone) {
         super(Component.translatable("syncgroups.rename.title"));
         this.parent = parent;
-        this.currentTag = currentTag == null ? "" : currentTag;
+        this.tag = currentTag;
         this.onDone = onDone;
     }
 
@@ -35,12 +35,19 @@ public class RenameGroupScreen extends Screen {
         tagBox = new EditBox(font, width / 2 - w / 2, height / 2 - 10, w, 20,
                 Component.translatable("syncgroups.create.tag"));
         tagBox.setMaxLength(MAX_LEN);
-        tagBox.setValue(currentTag);
+        tagBox.setValue(tag);
         addRenderableWidget(tagBox);
         setInitialFocus(tagBox);
 
-        addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onDone.accept(tagBox.getValue().trim()))
-                .bounds(width / 2 - 100, height / 2 + 24, 98, 20).build());
+        Button done = addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> {
+            onDone.accept(tag.trim());
+            onClose();
+        }).bounds(width / 2 - 100, height / 2 + 24, 98, 20).build());
+        done.active = !tag.isBlank();
+        tagBox.setResponder(value -> {
+            tag = value;
+            done.active = !value.isBlank();
+        });
         addRenderableWidget(Button.builder(Component.translatable("gui.cancel"), b -> onClose())
                 .bounds(width / 2 + 2, height / 2 + 24, 98, 20).build());
     }

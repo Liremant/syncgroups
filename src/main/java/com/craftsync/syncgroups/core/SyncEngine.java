@@ -151,14 +151,14 @@ public final class SyncEngine {
     }
 
     private void restoreRedirectSnapshots(Group group) throws IOException {
-        restoreRedirectSnapshots(group, null);
+        restoreRedirectSnapshots(group, key -> true);
     }
 
-    private void restoreRedirectSnapshots(Group group, String removedKey) throws IOException {
+    private void restoreRedirectSnapshots(Group group, Predicate<String> export) throws IOException {
         for (ModSyncSpec spec : activeSpecs(group)) {
             Path receipt = modDir(group, spec).resolve(".redirect.json");
             StorageIdentity previous = readIdentity(receipt);
-            if (previous != null && (removedKey == null || removedKey.equals(previous.key()))) {
+            if (previous != null && export.test(previous.key())) {
                 if (!publishMod(group, spec, previous, false, false)) {
                     throw new IOException("Could not export redirect storage: " + receipt);
                 }
@@ -283,7 +283,9 @@ public final class SyncEngine {
             }
         } else if (Files.isDirectory(sync)) {
             // Older snapshots stored the full filename, including the source address.
-            List<String> prefixes = group.addresses().stream()
+            var keys = new LinkedHashSet<>(group.addresses());
+            keys.addAll(group.rawAddresses.keySet()); // Legacy snapshots can belong to removed members.
+            List<String> prefixes = keys.stream()
                     .flatMap(key -> java.util.stream.Stream.of(root.resolveName(StorageIdentity.remembered(group, key).vars()),
                             root.legacyName(new StorageIdentity(key, key, group.nameOf(key)).vars())))
                     .filter(Objects::nonNull).distinct().toList();
@@ -595,32 +597,52 @@ public final class SyncEngine {
         GroupLinks.detachLegacyAliases(gameDir, group, config.mods.values());
     }
 
-    public void changeMods(String groupId, List<String> mods, GroupsStore store) throws IOException {
+    public void editGroup(Group draft, GroupsStore store) throws IOException {
         synchronized (fsLock) {
-            Group live = store.byId(groupId).orElseThrow(() -> new IOException("Group no longer exists"));
-            Group updated = live.copyOf();
-            updated.mods = mods == null ? null : new ArrayList<>(mods);
-            detachOldAliases(live);
-            reconcileLinks(updated, config.symlinkMode());
-            store.update(updated);
-        }
-    }
-
-    public boolean removeServer(Group group, String key, GroupsStore store) throws IOException {
-        synchronized (fsLock) {
-            Group current = store.byId(group.id).orElseThrow(() -> new IOException("Group no longer exists"));
-            Group updated = current.copyOf();
-            updated.servers.remove(key);
-            updated.aliases.entrySet().removeIf(e -> e.getKey().equals(key) || e.getValue().equals(key));
-            if (updated.servers.size() <= 1) {
-                dissolveGroup(current, store);
-                return true;
+            Group current = store.byId(draft.id).orElseThrow(() -> new IOException("Group no longer exists"));
+            Set<String> requested = new LinkedHashSet<>();
+            for (String address : draft.servers) {
+                String key = ServerKey.normalize(address);
+                if (key.isEmpty() || !requested.add(key)) {
+                    throw new IOException("Choose distinct, non-empty server addresses");
+                }
             }
-            detachOldAliases(current);
-            reconcileLinks(updated, config.symlinkMode());
-            restoreRedirectSnapshots(current, key);
+            if (requested.isEmpty() || draft.tag == null || draft.tag.isBlank()) {
+                throw new IOException("A group needs a name and at least one server");
+            }
+
+            Group updated = current.copyOf();
+            updated.tag = draft.tag.trim();
+            updated.color = draft.color;
+            updated.mods = draft.mods == null ? null : new ArrayList<>(draft.mods);
+            for (String key : current.addresses()) {
+                updated.rawAddresses.putIfAbsent(key, current.addressOf(key));
+            }
+            // Keep the first retained member canonical, regardless of checkbox click order.
+            updated.servers.retainAll(requested);
+            for (String key : requested) {
+                if (current.contains(key)) {
+                    continue;
+                }
+                if (store.all().stream().anyMatch(other -> other.accepts(key))) {
+                    throw new IOException("A selected address already belongs to a group");
+                }
+                updated.servers.add(key);
+                updated.rememberAddress(key, draft.addressOf(key));
+                updated.rememberName(key, draft.nameOf(key));
+            }
+            updated.aliases.entrySet().removeIf(e -> !updated.contains(e.getValue()));
+            boolean removedServer = !updated.servers.containsAll(current.servers);
+            if (removedServer || !Objects.equals(current.mods, updated.mods)) {
+                detachOldAliases(current);
+                reconcileLinks(updated, config.symlinkMode());
+            }
+            if (removedServer) {
+                restoreRedirectSnapshots(current, key -> !updated.contains(key));
+            }
+            // New members and mods are prepared on the next join, not while editing.
             store.update(updated);
-            return false;
+            Diag.info("EDIT: group '%s' (%s) now has %d servers", updated.tag, updated.id, updated.servers.size());
         }
     }
 

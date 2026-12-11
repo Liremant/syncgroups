@@ -70,7 +70,11 @@ public final class GroupsStore {
         var rawAddresses = group.rawAddresses;
         group.rawAddresses = new LinkedHashMap<>();
         if (rawAddresses != null) {
-            rawAddresses.forEach(group::rememberAddress);
+            rawAddresses.forEach((key, address) -> {
+                if (key != null && !key.isEmpty() && key.equals(ServerKey.normalize(address))) {
+                    group.rawAddresses.put(key, address);
+                }
+            });
         }
         if (group.servers != null) {
             for (String address : group.servers) {

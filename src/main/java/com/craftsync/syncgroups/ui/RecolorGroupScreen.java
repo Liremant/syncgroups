@@ -6,7 +6,6 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 
 /**
  * Tiny dialog: the existing HSV ColorPicker bound to a group. Hands the picked
@@ -19,17 +18,15 @@ public class RecolorGroupScreen extends Screen {
     private static final int PICKER_H = 140;
 
     private final Screen parent;
-    private final Supplier<Integer> currentColor;
     private final Consumer<Integer> onDone;
     private ColorPicker picker;
     private int initialColor;
 
-    public RecolorGroupScreen(Screen parent, Supplier<Integer> currentColor, Consumer<Integer> onDone) {
+    public RecolorGroupScreen(Screen parent, int currentColor, Consumer<Integer> onDone) {
         super(Component.translatable("syncgroups.recolor.title"));
         this.parent = parent;
-        this.currentColor = currentColor;
         this.onDone = onDone;
-        this.initialColor = currentColor.get();
+        this.initialColor = currentColor;
     }
 
     @Override
@@ -37,7 +34,9 @@ public class RecolorGroupScreen extends Screen {
         if (picker != null) {
             initialColor = picker.colorInt();
         }
-        picker = new ColorPicker(Math.max(8, (width - PICKER_W) / 2), 60, PICKER_W, PICKER_H, initialColor);
+        int w = Math.max(1, Math.min(PICKER_W, width - ColorPicker.layoutWidth(0) - 16));
+        int h = Math.max(1, Math.min(PICKER_H, height - 110));
+        picker = new ColorPicker((width - ColorPicker.layoutWidth(w)) / 2, 40, w, h, initialColor);
 
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> {
                     onDone.accept(picker.colorInt());
@@ -54,11 +53,11 @@ public class RecolorGroupScreen extends Screen {
         picker.draw(g, font);
     }
 
-    private static final int FOOTER_BUTTON_Y = 30; // buttons at height-30; picker never overlaps
+    private static final int FOOTER_BUTTON_Y = 30;
 
     @Override
     public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubled) {
-        if (picker.mouseClicked(event)) {
+        if (event.button() == 1 && picker.mouseClicked(event)) {
             return true;
         }
         return super.mouseClicked(event, doubled);

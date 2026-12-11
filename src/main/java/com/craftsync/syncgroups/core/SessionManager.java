@@ -111,6 +111,11 @@ public final class SessionManager {
         joined = false;
     }
 
+    /** Group edits run after pending disconnect writes, before the next join's pull. */
+    public void afterPendingPushes(Runnable edit) {
+        pushes.execute(edit);
+    }
+
     private void schedulePush(SyncEngine.Join join, boolean leaving) {
         pushes.execute(() -> {
             try {

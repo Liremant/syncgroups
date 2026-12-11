@@ -84,7 +84,7 @@ public class ConfigScreen extends Screen {
 
         addRenderableWidget(Button.builder(Component.translatable("syncgroups.config.manage"), button ->
                         minecraft.setScreenAndShow(SyncGroupsMod.store().all().isEmpty()
-                                ? new ServerPickScreen(this, this, this) : new SyncGroupsScreen(this, this)))
+                                ? new ServerPickScreen(this, this) : new SyncGroupsScreen(this)))
                 .bounds(x, top + 72, half, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("syncgroups.config.openFolder"), button ->
                         Blaze3D.openPath(SyncGroupsMod.engine().rootDir))

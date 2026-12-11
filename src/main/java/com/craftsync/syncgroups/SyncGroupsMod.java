@@ -120,6 +120,10 @@ public class SyncGroupsMod implements ClientModInitializer {
         }
     }
 
+    public static void afterPendingPushes(Runnable edit) {
+        session.afterPendingPushes(edit);
+    }
+
     public static void finishJoin() {
         if (session != null) {
             session.onDisconnect();

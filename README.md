@@ -33,9 +33,18 @@ In Copies and Symlinks, the first server in the group with existing data for a
 mod seeds its shared folder. Differing local data goes to the group's `_backups/`
 when the shared data replaces it. Each server can belong to one group.
 
-Select a server row and open **Mods** to change what its group syncs. You can
-clear every checkbox or restore the default with **Use all supported mods**.
-Missing mods keep their saved selections. In `groups.json` format 2, a missing
+The main list shows one row per group. Open **Edit** to change its servers,
+name, color, or mods. The server picker starts with the current members checked,
+including members no longer in the multiplayer list. Servers in other groups
+are unavailable. Saved membership keeps the group's identity and data, and
+new members and mods start syncing on the next join. You can keep one server;
+**Dissolve group** separately archives the group after confirmation.
+
+In **Edit → Mods**, check installed mods to add them to the existing group,
+clear every checkbox to turn sync off, or use **Use all supported mods** to
+restore the default. Confirm in the mod picker, then **Save** in the group
+editor. **Cancel** in the editor discards all draft changes. Mods that are not
+installed keep their saved selections. In `groups.json` format 2, a missing
 `mods` field means all supported mods and `"mods": []` means none. Older empty
 lists load as all supported mods.
 

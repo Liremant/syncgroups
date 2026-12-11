@@ -52,7 +52,10 @@ caches) is shared across the group as if it were one server (full spec: the
   `aliases` map adds join addresses, and each value must be in `servers`.
 - `Group.mods` is a per-group allowlist. In groups.json format 2, missing/null
   means all supported mods and an empty list means none. A legacy empty list
-  loads as the default. The Mods button edits the selected server's group.
+  loads as the default. The group list has one row per group; Edit reuses the
+  creation server picker. Server, mod, name and color changes are drafted until
+  Save. The edit leaves at least one member, keeps retained members in order, and
+  reconciles departing links before saving. New data is prepared on a later join.
 
 ## Repo rules
 
